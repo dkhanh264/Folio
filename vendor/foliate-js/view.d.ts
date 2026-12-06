@@ -1,6 +1,7 @@
 import type { EPUB, TocItem } from './epub.js'
 
 export interface Relocation {
+  reason: string
   cfi: string
   fraction: number
   section: { current: number; total: number }
@@ -37,6 +38,7 @@ export interface DrawAnnotationEvent {
 
 interface Renderer extends HTMLElement {
   setStyles?(styles: string): void
+  getContents(): { doc: Document; index: number }[]
   page?: number
   pages?: number
   atEnd?: boolean
@@ -63,6 +65,7 @@ export class View extends HTMLElement {
   getSectionFractions(): number[]
   getCFI(index: number, range?: Range): string
   resolveCFI(cfi: string): { index: number; anchor: (doc: Document) => Range }
+  getProgressOf(index: number, range: Range): { tocItem?: TocItem }
   addAnnotation(annotation: ViewAnnotation): Promise<unknown>
   deleteAnnotation(annotation: ViewAnnotation): Promise<unknown>
   search(options: {

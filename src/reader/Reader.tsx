@@ -8,8 +8,12 @@ import {
   type SectionLoad,
 } from '../../vendor/foliate-js/view.js'
 import type { EPUB, TocItem } from '../../vendor/foliate-js/epub.js'
-import { errorKey, readerApi } from '../ipc'
-import type { ReaderSettings, ReadingPosition } from '../ipc.generated'
+import { errorKey, readerApi, speechApi } from '../ipc'
+import type {
+  ReaderSettings,
+  ReadingPosition,
+  SpeechVoice,
+} from '../ipc.generated'
 import {
   AnnotationList,
   NoteEditor,
@@ -19,12 +23,14 @@ import {
 import { bookmarkOnPage, bookmarkPage, type BookmarkPage } from './annotations'
 import { applyAppearance, defaultSettings, palette } from './appearance'
 import { loadEpub } from './epubLoader'
+import { NarrationPlayer, NarrationSettings } from './NarrationControls'
+import { defaultNarrationOptions, idleNarration, Narrator } from './narration'
 import { DebouncedWriter } from './persistence'
 import { ContentsList, ReaderSettingsPanel } from './ReaderControls'
 import { useReaderAnnotations } from './useReaderAnnotations'
 import './reader.css'
 
-type Panel = 'contents' | 'search' | 'annotations' | 'appearance'
+type Panel = 'contents' | 'search' | 'annotations' | 'appearance' | 'narration'
 
 interface ReaderLocation {
   fraction: number
@@ -93,6 +99,10 @@ export function Reader({
   const [isDark, setDark] = useState(darkMedia.matches)
   const [settings, setSettings] = useState(defaultSettings)
   const [reader, setReader] = useState<View | null>(null)
+  const narrator = useRef<Narrator | null>(null)
+  const [speech, setSpeech] = useState(idleNarration)
+  const [voices, setVoices] = useState<SpeechVoice[]>([])
+  const [speechOptions, setSpeechOptions] = useState(defaultNarrationOptions)
   const ready = reader !== null
   const annotations = useReaderAnnotations(id, reader)
   const {
@@ -140,6 +150,33 @@ export function Reader({
       flushAnnotations(),
     ])
   }, [flushAnnotations, positionWriter, settingsWriter])
+
+  useEffect(() => {
+    if (!reader) return
+    let active = true
+    const engine = new Narrator(reader, setSpeech, (cfi, location) => {
+      const fraction = Number.isFinite(location.fraction)
+        ? location.fraction
+        : 0
+      positionWriter.schedule({
+        cfi,
+        fraction,
+        finished: fraction >= 0.999 && reader.renderer?.atEnd === true,
+      })
+    })
+    narrator.current = engine
+    void speechApi
+      .voices()
+      .then((result) => {
+        if (active) setVoices(result)
+      })
+      .catch(() => undefined)
+    return () => {
+      active = false
+      engine.dispose()
+      narrator.current = null
+    }
+  }, [positionWriter, reader])
 
   useEffect(() => {
     const update = () => setDark(darkMedia.matches)
@@ -333,6 +370,7 @@ export function Reader({
       .onCloseRequested(async (event) => {
         event.preventDefault()
         try {
+          narrator.current?.stop()
           await flush()
           await applicationWindow.destroy()
         } catch {
@@ -365,6 +403,7 @@ export function Reader({
   async function back() {
     setClosing(true)
     try {
+      narrator.current?.stop()
       await flush()
       onBack()
     } catch {
@@ -435,6 +474,12 @@ export function Reader({
   const bookmarkLabel = t(
     bookmark ? 'reader.removeBookmark' : 'reader.addBookmark',
   )
+  const panelName =
+    panel === 'narration'
+      ? t('speech.options')
+      : panel
+        ? t(`reader.${panel}`)
+        : ''
   return (
     <main
       className="reader-shell"
@@ -467,6 +512,19 @@ export function Reader({
                 </button>
               ),
             )}
+            <button
+              type="button"
+              className="button reader-read-aloud"
+              disabled={!ready}
+              onClick={() => {
+                if (speech.status === 'idle') void narrator.current?.start()
+                else if (speech.status !== 'loading')
+                  setPanel(panel === 'narration' ? null : 'narration')
+              }}
+              aria-expanded={panel === 'narration'}
+            >
+              {t('speech.readAloud')}
+            </button>
             <button
               type="button"
               className="button reader-bookmark"
@@ -523,9 +581,9 @@ export function Reader({
 
       <div className="reader-body">
         {panel && (
-          <aside className="reader-panel" aria-label={t(`reader.${panel}`)}>
+          <aside className="reader-panel" aria-label={panelName}>
             <div className="reader-panel-header">
-              <h2>{t(`reader.${panel}`)}</h2>
+              <h2>{panelName}</h2>
               <button
                 type="button"
                 className="text-button"
@@ -552,6 +610,18 @@ export function Reader({
                   setSettings(value)
                   settingsWriter.schedule(value)
                 }}
+              />
+            )}
+            {panel === 'narration' && (
+              <NarrationSettings
+                voices={voices}
+                options={speechOptions}
+                change={(options) => {
+                  setSpeechOptions(options)
+                  narrator.current?.setOptions(options)
+                }}
+                narrator={narrator.current}
+                active={speech.sentence !== null}
               />
             )}
             {panel === 'annotations' &&
@@ -625,6 +695,25 @@ export function Reader({
         )}
         <div className="reader-stage">
           <div className="reader-page" ref={target} />
+          {speech.error && (
+            <div className="reader-annotation-feedback" role="alert">
+              {t(speech.error)}
+              <button
+                className="text-button"
+                type="button"
+                onClick={() => setPanel('narration')}
+              >
+                {t('speech.options')}
+              </button>
+              <button
+                className="text-button"
+                type="button"
+                onClick={() => narrator.current?.stop()}
+              >
+                {t('close')}
+              </button>
+            </div>
+          )}
           {annotations.feedback && !noteDraft && (
             <div className="reader-annotation-feedback" role="alert">
               {t(annotations.feedback)}
@@ -668,6 +757,10 @@ export function Reader({
                 clearSelection()
               }}
               copy={() => void annotations.copy(selection.text)}
+              readFromHere={() => {
+                void narrator.current?.start(selection.cfi)
+                clearSelection()
+              }}
               dismiss={clearSelection}
             />
           )}
@@ -762,6 +855,16 @@ export function Reader({
             →
           </button>
         </footer>
+      )}
+      {speech.status !== 'idle' && (
+        <NarrationPlayer
+          state={speech}
+          narrator={narrator.current}
+          automaticVoice={speechOptions.voiceId === null}
+          openSettings={() =>
+            setPanel(panel === 'narration' ? null : 'narration')
+          }
+        />
       )}
     </main>
   )

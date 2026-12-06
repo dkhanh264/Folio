@@ -1,11 +1,13 @@
 import i18next from 'i18next'
 import { initReactI18next } from 'react-i18next'
 import { readerStrings } from './reader/strings'
+import { speechStrings } from './reader/speechStrings'
 
 const resources = {
   en: {
     translation: {
       reader: readerStrings.en,
+      speech: speechStrings.en,
       library: 'Library',
       emptyTitle: 'Your library is empty',
       emptyDescription: 'Import an EPUB to start your library.',
@@ -71,12 +73,16 @@ const resources = {
         unexpected: 'Folio could not complete the operation. Try again.',
         invalidPosition: 'Folio could not save this position in the book.',
         invalidAnnotation: 'Folio could not save this mark.',
+        speechUnavailable: 'System voices are unavailable on this device.',
+        speechFailed:
+          'Folio could not play the system voice. Try another voice or check your audio output.',
       },
     },
   },
   vi: {
     translation: {
       reader: readerStrings.vi,
+      speech: speechStrings.vi,
       library: 'Thư viện',
       emptyTitle: 'Thư viện chưa có sách',
       emptyDescription: 'Nhập một tệp EPUB để bắt đầu.',
@@ -141,6 +147,10 @@ const resources = {
         unexpected: 'Folio chưa hoàn tất thao tác. Hãy thử lại.',
         invalidPosition: 'Folio không lưu được vị trí này trong sách.',
         invalidAnnotation: 'Folio không lưu được dấu này.',
+        speechUnavailable:
+          'Thiết bị này chưa có giọng hệ thống dùng được với Folio.',
+        speechFailed:
+          'Folio không phát được giọng hệ thống. Hãy thử giọng khác hoặc kiểm tra thiết bị âm thanh.',
       },
     },
   },

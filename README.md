@@ -1,6 +1,6 @@
 # Folio
 
-Folio là dự án ứng dụng đọc EPUB và đọc to ngoại tuyến cho Windows, NixOS và iPhone. Bản M3 có thư viện cục bộ và trình đọc EPUB với mục lục, tìm kiếm, tùy chỉnh trang, lưu vị trí và ghi chú.
+Folio là dự án ứng dụng đọc EPUB và đọc to ngoại tuyến cho Windows, NixOS và iPhone. Bản M4 thêm đọc to bằng giọng hệ thống trên Windows.
 
 ## Dùng thư viện
 
@@ -9,6 +9,8 @@ Bấm **Nhập EPUB** và chọn một hoặc nhiều tệp. Trên desktop có t
 Bấm bìa để đọc. **Mục lục** đưa bạn tới chương đã chọn. **Tìm trong sách** hỗ trợ từ khóa tiếng Việt không dấu. Dùng phím mũi tên, Page Up, Page Down hoặc Space để lật trang trên desktop. Folio dùng lại vị trí CFI đã lưu khi bạn mở sách lần sau.
 
 Bôi chọn một đoạn để tô một trong năm màu, gạch chân, ghi chú hoặc sao chép. Bấm biểu tượng đánh dấu ở thanh trên để lưu vị trí đầu trang. Mở **Dấu đọc** và chọn một mục để nhảy về đoạn đã lưu, kể cả khi đổi cỡ chữ. Bạn cũng có thể sửa ghi chú hoặc xóa dấu ngay trong danh sách.
+
+Trên Windows, bấm **Đọc to** để nghe từ câu đầu tiên đang hiển thị, hoặc bôi chọn chữ rồi bấm **Đọc từ đây**. Folio tô sáng câu đang đọc và tự lật trang. Mở **Tùy chọn đọc to** trên thanh phát để chọn giọng hệ thống, đổi tốc độ, đặt hẹn giờ hoặc chọn cách theo dõi trang. Khi thiếu giọng khớp ngôn ngữ sách, Folio hiển thị tên giọng Windows đang dùng thay thế.
 
 ## Phát triển
 

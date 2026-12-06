@@ -11,6 +11,11 @@ import type {
   ReaderBook,
   ReaderSettings,
   ReadingPosition,
+  SpeechBatch,
+  SpeechControl,
+  SpeechEvent,
+  SpeechOptions,
+  SpeechVoice,
 } from './ipc.generated'
 
 export const libraryApi = {
@@ -51,6 +56,26 @@ export const annotationApi = {
     invoke<void>('delete_annotation', { id, annotationId }),
 }
 
+export const speechApi = {
+  voices: () => invoke<SpeechVoice[]>('speech_voices'),
+  start: (
+    session: string,
+    batch: SpeechBatch,
+    options: SpeechOptions,
+    onEvent: (event: SpeechEvent) => void,
+  ) =>
+    invoke<void>('speech_start', {
+      session,
+      batch,
+      options,
+      events: new Channel<SpeechEvent>(onEvent),
+    }),
+  enqueue: (session: string, batch: SpeechBatch) =>
+    invoke<void>('speech_enqueue', { session, batch }),
+  control: (session: string, control: SpeechControl) =>
+    invoke<void>('speech_control', { session, control }),
+}
+
 const codes: ReadonlySet<string> = new Set<ErrorCode>([
   'invalidEpub',
   'protectedEpub',
@@ -65,6 +90,8 @@ const codes: ReadonlySet<string> = new Set<ErrorCode>([
   'picker',
   'invalidPosition',
   'invalidAnnotation',
+  'speechUnavailable',
+  'speechFailed',
 ])
 
 export function errorKey(error: unknown) {

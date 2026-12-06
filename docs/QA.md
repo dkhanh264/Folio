@@ -46,9 +46,18 @@
 - [x] Windows. Cài Folio 0.4.0 từ bộ cài NSIS và mở bản đã cài. Thư viện nâng lên lược đồ 3, giữ đủ hai sách và hai vị trí đọc.
 - [ ] NixOS và iPhone. Chọn văn bản bằng con trỏ hoặc bằng thao tác chạm, tô sáng, lưu ghi chú và đánh dấu trang. Tăng cỡ chữ rồi mở lại sách để thử nhảy từ **Dấu đọc**. Thử **Sao chép** bằng cách dán đoạn đã chọn vào một ứng dụng khác.
 
-## M4–M6 — đọc to và offline
+## M4 — đọc to bằng giọng hệ thống
 
-- [ ] Trên Windows, NixOS và iPhone, mở giữa chương rồi bấm **Đọc to**. So câu nghe đầu tiên với câu đầu tiên nhìn thấy, kiểm tra highlight, tự lật trang, chuyển chương và lật tay trong lúc nghe.
+- [x] Windows 11 24H2 x64, hồ sơ thử riêng. WinRT phát đúng câu đầu đang hiển thị giữa chương, vẽ viền cho câu, tự lật trang và bắt đầu lại ở trang mới khi lật tay.
+- [x] Windows. Tạm dừng và tiếp tục, dùng **Đọc từ đây** trên đoạn bôi chọn, tự chuyển sang chương kế đã nạp trước, bỏ nội dung ẩn, đổi tốc độ và mở lại vị trí đã nghe.
+- [x] Windows. Một câu dài vắt qua hai trang. Viền vẫn theo câu và Folio tô từ đang phát, lật sang trang kế trước khi câu đó kết thúc.
+- [x] Windows. Thu nhỏ cửa sổ trong lúc đọc câu cuối chương và xác nhận WinRT tiếp tục phát sang chương kế.
+- [x] Windows. Sách thử tiếng Việt hiển thị thông báo dùng giọng thay thế vì máy có giọng hệ thống tiếng Anh. WebView không phát sinh request ngoài máy trong bài thử.
+- [x] Windows. Cài Folio 0.5.0 từ NSIS, mở bản đã cài và đối chiếu thư viện SQLite. Cả hai sách và hai vị trí đọc vẫn còn.
+- [ ] Cần backend hệ thống cho NixOS và iPhone. Thử giữa chương, đọc qua trang và chương, và kiểm tra lật tay trong lúc nghe trên cả hai nền tảng.
 - [ ] Trên iPhone, bắt đầu gần cuối một chương và khóa màn hình. Nghe qua ranh giới chương, dùng play/pause và nút tai nghe, rồi mở lại để kiểm tra CFI. Thử cuộc gọi đến và rút tai nghe. Chưa kiểm chứng trên thiết bị thật.
 - [ ] Thử điều khiển qua SMTC trên Windows và MPRIS trên NixOS. Trên NixOS, kiểm tra âm thanh qua PipeWire, độ trễ khởi đầu, RTF, CPU, RAM và phát liên tục ít nhất 30 phút.
+
+## M6 — offline
+
 - [ ] Sau khi đã nhập sách và cài giọng, chạy lại luồng chính với firewall hoặc adapter tắt trên Windows, namespace `unshare -rn` trên Linux và Airplane Mode trên iPhone. Ghi kết quả kiểm tra request mạng và khôi phục thư viện từ ZIP.

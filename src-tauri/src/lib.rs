@@ -3,6 +3,7 @@ mod epub;
 mod library;
 mod model;
 mod reader;
+mod speech;
 
 #[cfg(test)]
 mod tests;
@@ -271,7 +272,9 @@ fn receive_files(app: &AppHandle, paths: impl IntoIterator<Item = PathBuf>) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default().manage(OpenFiles::default());
+    let builder = tauri::Builder::default()
+        .manage(OpenFiles::default())
+        .manage(speech::SpeechEngine::new());
     #[cfg(any(windows, target_os = "linux"))]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
         receive_files(
@@ -324,6 +327,10 @@ pub fn run() {
             list_annotations,
             save_annotation,
             delete_annotation,
+            speech::speech_voices,
+            speech::speech_start,
+            speech::speech_enqueue,
+            speech::speech_control,
         ])
         .build(tauri::generate_context!())
         .expect("Folio failed to start");

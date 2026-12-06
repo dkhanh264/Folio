@@ -4,4 +4,5 @@ export class Overlayer {
   static highlight: DrawAnnotation
   static underline: DrawAnnotation
   static squiggly: DrawAnnotation
+  static outline: DrawAnnotation
 }

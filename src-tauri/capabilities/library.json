@@ -23,6 +23,10 @@
     "allow-list-annotations",
     "allow-save-annotation",
     "allow-delete-annotation",
+    "allow-speech-voices",
+    "allow-speech-start",
+    "allow-speech-enqueue",
+    "allow-speech-control",
     "core:window:allow-destroy"
   ]
 }

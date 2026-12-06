@@ -31,15 +31,18 @@ const getSegmenter = (lang = 'en', granularity = 'word') => {
         let sum = 0
         for (const { index, segment, isWordLike } of segmenter.segment(str)) {
             if (granularityIsWord && !isWordLike) continue
-            while (sum <= index) sum += strs[++strIndex].length
+            const text = granularity === 'sentence' ? segment.trim() : segment
+            if (!text) continue
+            const start = index + segment.indexOf(text)
+            while (sum <= start) sum += strs[++strIndex].length
             const startIndex = strIndex
-            const startOffset = index - (sum - strs[strIndex].length)
-            const end = index + segment.length - 1
+            const startOffset = start - (sum - strs[strIndex].length)
+            const end = start + text.length - 1
             if (end < str.length) while (sum <= end) sum += strs[++strIndex].length
             const endIndex = strIndex
             const endOffset = end - (sum - strs[strIndex].length) + 1
             yield [(name++).toString(),
-                makeRange(startIndex, startOffset, endIndex, endOffset)]
+                makeRange(startIndex, startOffset, endIndex, endOffset), text]
         }
     }
 }
@@ -121,25 +124,41 @@ const getFragmentWithMarks = (range, textWalker, granularity) => {
 const rangeIsEmpty = range => !range.toString().trim()
 
 function* getBlocks(doc) {
-    let last
+    if (!doc.body) return
+    let last = doc.createRange()
+    last.setStart(doc.body, 0)
     const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_ELEMENT)
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
         const name = node.tagName.toLowerCase()
         if (blockTags.has(name)) {
-            if (last) {
-                last.setEndBefore(node)
-                if (!rangeIsEmpty(last)) yield last
-            }
+            last.setEndBefore(node)
+            if (!rangeIsEmpty(last)) yield last
             last = doc.createRange()
             last.setStart(node, 0)
         }
     }
-    if (!last) {
-        last = doc.createRange()
-        last.setStart(doc.body.firstChild ?? doc.body, 0)
-    }
-    last.setEndAfter(doc.body.lastChild ?? doc.body)
+    last.setEnd(doc.body, doc.body.childNodes.length)
     if (!rangeIsEmpty(last)) yield last
+}
+
+// Expose sentence ranges directly for engines that accept plain text queues.
+export function* sentenceRanges(doc, textWalker, fallbackLanguage, filter) {
+    let paragraph = 0
+    for (const block of getBlocks(doc)) {
+        const start = block.startContainer
+        const element = start.nodeType === 1 ? start : start.parentElement
+        let language = getLang(element ?? doc.body) || fallbackLanguage
+        try {
+            language = Intl.getCanonicalLocales(language)[0] ?? fallbackLanguage
+        } catch {
+            language = fallbackLanguage
+        }
+        const sentences = getSegmenter(language, 'sentence')
+        for (const [, range, text] of textWalker(block, sentences, filter))
+            yield { paragraph, language: getLang(range.startContainer.parentElement)
+                || language, range, text }
+        paragraph++
+    }
 }
 
 class ListIterator {

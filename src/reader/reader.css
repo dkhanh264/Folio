@@ -1,6 +1,6 @@
 .reader-shell {
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto minmax(0, 1fr) auto auto;
   height: 100vh;
   height: 100dvh;
   color-scheme: light dark;
@@ -310,6 +310,45 @@
   border-radius: 0.4rem;
 }
 
+.reader-narration {
+  grid-row: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1rem;
+  padding: 0.55rem max(1rem, env(safe-area-inset-right))
+    max(0.65rem, env(safe-area-inset-bottom))
+    max(1rem, env(safe-area-inset-left));
+  background: var(--panel);
+  color: var(--ink);
+  border-top: 1px solid var(--line);
+}
+.narration-details {
+  display: grid;
+  gap: 0.18rem;
+  min-width: 0;
+  flex: 1 1 14rem;
+  font-size: 0.8rem;
+}
+.narration-details > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.narration-voice {
+  color: var(--muted);
+}
+.narration-buttons,
+.narration-seek {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  font-size: 0.8rem;
+}
+.narration-seek > .button {
+  flex: 1;
+}
+
 .reader-footer {
   grid-row: 4;
   display: flex;
@@ -384,5 +423,8 @@
   .reader-caption span:first-child {
     max-width: 100%;
     flex-basis: 100%;
+  }
+  .reader-narration {
+    flex-wrap: wrap;
   }
 }

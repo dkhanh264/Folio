@@ -18,6 +18,10 @@ fn main() {
         "list_annotations",
         "save_annotation",
         "delete_annotation",
+        "speech_voices",
+        "speech_start",
+        "speech_enqueue",
+        "speech_control",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("Folio Tauri configuration is invalid");

@@ -13,12 +13,14 @@ export function SelectionTools({
   highlight,
   note,
   copy,
+  readFromHere,
   dismiss,
 }: {
   disabled: boolean
   highlight: (color: HighlightStyle) => void
   note: () => void
   copy: () => void
+  readFromHere: () => void
   dismiss: () => void
 }) {
   const { t } = useTranslation()
@@ -61,6 +63,9 @@ export function SelectionTools({
       </button>
       <button className="button" type="button" onClick={copy}>
         {t('reader.copyText')}
+      </button>
+      <button className="button" type="button" onClick={readFromHere}>
+        {t('speech.readFromHere')}
       </button>
       <button
         className="button reader-mark-style"

@@ -17,5 +17,11 @@ export class EPUB {
   destroy(): void
   metadata?: { language?: string | string[] }
   toc?: TocItem[]
+  sections: {
+    id: string
+    linear?: string
+    load: () => Promise<string | null>
+    unload: () => void
+  }[]
   transformTarget: EventTarget
 }

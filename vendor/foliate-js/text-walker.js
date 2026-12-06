@@ -15,9 +15,6 @@ const walkDocument = (_, walker) => {
     return nodes
 }
 
-const filter = NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT
-    | NodeFilter.SHOW_CDATA_SECTION
-
 const acceptNode = node => {
     if (node.nodeType === 1) {
         const name = node.tagName.toLowerCase()
@@ -28,6 +25,8 @@ const acceptNode = node => {
 }
 
 export const textWalker = function* (x, func, filterFunc) {
+    const filter = NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT
+        | NodeFilter.SHOW_CDATA_SECTION
     const root = x.commonAncestorContainer ?? x.body ?? x
     const walker = document.createTreeWalker(root, filter, { acceptNode: filterFunc || acceptNode })
     const walk = x.commonAncestorContainer ? walkRange : walkDocument

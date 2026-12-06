@@ -5,3 +5,5 @@ The EPUB renderer, pagination, CFI, progress, and search modules come from [foli
 Folio constructs EPUB objects with a Rust ZIP entry loader. Its local changes remove the other-format dispatch, filter active markup and external references, add CSP to rendered chapters, replace metadata grouping APIs introduced after Safari 16, correct multi-node search excerpts, and guard paginator teardown during pending layout work.
 
 Folio also supports a separate overlay ID for each annotation so a highlight and a note can share the same CFI.
+
+Folio exposes the existing sentence segmenter as plain text and DOM ranges for native speech. It forwards the paginator's relocation reason so speech can distinguish manual navigation from following the current sentence.
