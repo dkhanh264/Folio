@@ -1,0 +1,15 @@
+node_modules/
+dist/
+coverage/
+result
+*.log
+*.tsbuildinfo
+src-tauri/target/
+src-tauri/gen/
+fixtures/*.epub
+.env
+.env.*
+*.p12
+*.p8
+*.mobileprovision
+.DS_Store

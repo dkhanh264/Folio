@@ -1,0 +1,115 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+  --paper: #faf7f0;
+  --rail: #efe7d9;
+  --ink: #292421;
+  --muted: #6d5c51;
+  --accent: #a63523;
+  --line: #d8cbbb;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #211e1b;
+    --rail: #2c2622;
+    --ink: #f7ede2;
+    --muted: #c8b6a8;
+    --accent: #f69c85;
+    --line: #473b32;
+  }
+}
+
+body {
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.app-shell {
+  display: grid;
+  min-height: 100vh;
+  min-height: 100dvh;
+  grid-template-rows: auto 1fr;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.masthead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: max(1.5rem, env(safe-area-inset-top))
+    max(1.5rem, env(safe-area-inset-right)) 1.5rem
+    max(1.5rem, env(safe-area-inset-left));
+  border-bottom: 1px solid var(--line);
+  background: var(--rail);
+}
+
+.brand,
+.empty-title {
+  font-family: Georgia, 'Times New Roman', serif;
+}
+
+.brand {
+  color: var(--accent);
+  font-size: 2.4rem;
+  line-height: 1;
+}
+
+.empty-title {
+  font-size: clamp(2rem, 5vw, 3.15rem);
+  line-height: 1.12;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.book-mark {
+  position: relative;
+  width: 4rem;
+  height: 3.25rem;
+  color: var(--accent);
+}
+
+.book-mark::before,
+.book-mark::after {
+  position: absolute;
+  top: 0.25rem;
+  width: 50%;
+  height: 2.75rem;
+  border: 2px solid currentColor;
+  content: '';
+}
+
+.book-mark::before {
+  left: 0;
+  border-radius: 0.25rem 0.95rem 0 0.25rem;
+  transform: skewY(9deg);
+}
+
+.book-mark::after {
+  right: 0;
+  border-radius: 0.95rem 0.25rem 0.25rem 0;
+  transform: skewY(-9deg);
+}
+
+@media (min-width: 48rem) {
+  .app-shell {
+    grid-template-columns: minmax(12rem, 18vw) 1fr;
+    grid-template-rows: 1fr;
+  }
+
+  .masthead {
+    flex-direction: column;
+    justify-content: flex-start;
+    gap: 2.75rem;
+    padding: 2.25rem 2rem;
+    border-right: 1px solid var(--line);
+    border-bottom: 0;
+  }
+}

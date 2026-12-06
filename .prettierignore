@@ -1,0 +1,5 @@
+dist
+coverage
+pnpm-lock.yaml
+src-tauri/gen
+src-tauri/target

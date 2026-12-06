@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Folio
+Comment=Offline EPUB reader
+Comment[vi]=Trình đọc EPUB ngoại tuyến
+Exec=folio
+Icon=io.folio.reader
+Terminal=false
+Categories=Office;Viewer;
