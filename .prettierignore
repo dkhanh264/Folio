@@ -1,5 +1,6 @@
 dist
 coverage
 pnpm-lock.yaml
+src/ipc.generated.ts
 src-tauri/gen
 src-tauri/target

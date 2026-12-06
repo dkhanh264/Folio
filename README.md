@@ -1,6 +1,10 @@
 # Folio
 
-Folio là dự án ứng dụng đọc EPUB và đọc to ngoại tuyến cho Windows, NixOS và iPhone. Bản M0 có cửa sổ thư viện trống, giao diện Việt/Anh và sáng/tối theo hệ thống, cấu hình đóng gói và workflow CI.
+Folio là dự án ứng dụng đọc EPUB và đọc to ngoại tuyến cho Windows, NixOS và iPhone. Bản M1 nhập EPUB vào thư viện cục bộ, hiển thị bìa, tìm tên sách hoặc tác giả không dấu và quản lý bộ sưu tập.
+
+## Dùng thư viện
+
+Bấm **Nhập EPUB** và chọn một hoặc nhiều tệp. Trên desktop có thể kéo tệp vào cửa sổ Folio. Bấm bìa để sửa thông tin, đổi bìa, cập nhật trạng thái đọc hoặc thêm sách vào bộ sưu tập. Folio lưu bản sao trong app data và giữ nguyên tệp nguồn. Trình đọc EPUB nằm trong M2.
 
 ## Phát triển
 
@@ -33,6 +37,13 @@ pnpm build
 cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
 cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 cargo test --locked --manifest-path src-tauri/Cargo.toml
+```
+
+Để kiểm tra nhập và mở lại 20 EPUB public-domain, tải bộ sách thử rồi chạy test tích hợp. Các tệp EPUB được Git bỏ qua.
+
+```sh
+node scripts/fetch-fixtures.mjs
+cargo test --locked --manifest-path src-tauri/Cargo.toml import_twenty_public_epubs -- --ignored
 ```
 
 Workflow [Folio CI](.github/workflows/ci.yml) định nghĩa ba artifact là bộ cài NSIS có WebView2 offline, gói Nix và IPA iOS. Trên NixOS, `nix run` dùng gói trực tiếp từ mã nguồn. Nếu dùng artifact CI, hệ thống Nix tương thích có thể nhập closure bằng `zstd -dc Folio-linux-x86_64.nar.zst | nix-store --import` với tài khoản được trust trong Nix, rồi chạy `$(cat store-path.txt)/bin/folio`.

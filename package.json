@@ -1,6 +1,6 @@
 {
   "name": "folio-reader",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.32.1",
@@ -18,10 +18,13 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@tanstack/react-virtual": "3.13.12",
+    "@tauri-apps/api": "2.13.0",
     "i18next": "25.8.0",
     "react": "18.3.1",
     "react-dom": "18.3.1",
-    "react-i18next": "15.7.4"
+    "react-i18next": "15.7.4",
+    "zustand": "5.0.8"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

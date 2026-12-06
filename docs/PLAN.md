@@ -11,4 +11,6 @@
 
 M0 dựng app shell, Nix và CI ba nền tảng. M1 lưu thư viện và chống trùng. M2 dựng reader, tìm kiếm và khôi phục CFI. M3 lưu annotation. M4 đo độ chính xác khi đọc to, qua chương, tua và chạy nền. M5 đóng gói voice pack, kiểm thử chuẩn hóa và đo phát liên tục. M6 kiểm tra a11y, chuyển thư viện và các luồng chính khi tắt mạng. Build, test và commit trước khi chuyển milestone.
 
+M1 thêm `pending_deletions` để SQLite ghi việc dọn EPUB hoặc bìa cũ trong cùng transaction. Yêu cầu dọn tệp được thử lại khi mở thư viện nếu hệ điều hành đang giữ tệp.
+
 iOS cần macOS/Xcode để build và thiết bị thật để nghiệm thu khóa màn hình. CI lưu IPA để ký lại khi sideload và có luồng riêng dùng signing secrets cho TestFlight. Các kết quả phụ thuộc máy hoặc thiết bị được ghi vào QA sau khi chạy. [Phân phối iOS với Tauri](https://v2.tauri.app/distribute/app-store/)

@@ -18,9 +18,17 @@
 - [ ] iPhone iOS 16+. Ký và cài IPA theo [IOS.md](IOS.md). Mở ở Airplane Mode, thử ngôn ngữ hệ thống tiếng Việt và tiếng Anh, xác nhận nội dung nằm trong safe area.
 - [ ] CI. Tải ba artifact của cùng một lần chạy thành công. Ghi phiên bản hệ điều hành và mã commit khi kiểm tra.
 
-## M1–M3 — thư viện và reader
+## M1 — thư viện
 
-- [ ] Nhập 20 EPUB, nhập lại một tệp, khởi động lại và kiểm tra thư viện, bìa, collection.
+- [x] Windows 11 24H2 x64. Nhập 20 EPUB từ Project Gutenberg trong hồ sơ thử riêng, xem bìa, mở lại đủ 20 cuốn và đưa một tệp trùng vào phiên Folio đang chạy. Kết quả không thay đổi số sách.
+- [x] Hồ sơ thử Windows. Sửa tên sách có dấu, tìm với từ khóa không dấu và `Đ` → `d`, đổi trạng thái, gắn sách vào bộ sưu tập rồi kiểm tra sau khi mở lại.
+- [x] Test Rust. Kiểm tra metadata và bìa EPUB 2/3, tệp hỏng, DRM, hai lượt nhập trùng chạy đồng thời, đổi bìa, xóa sách và tệp trong thư viện.
+- [x] Lưới Windows 1.000 mục thử. Có 20 thẻ được dựng lúc đầu và 16 thẻ ở cuối vùng cuộn.
+- [x] Windows. Build, cài nâng cấp và mở Folio 0.2.0 từ bộ cài NSIS.
+- [ ] Kiểm tra thêm lưới và nhập nhiều tệp bằng hộp thoại/kéo-thả. Trên NixOS và iPhone, kiểm tra **Mở bằng Folio** và cài đặt Finder trên iPhone khi có thiết bị.
+
+## M2–M3 — reader và annotation
+
 - [ ] Mở EPUB tiếng Việt 5 MB và đo thời gian tới khi trang đầu hiển thị. Qua vài trang, đóng app và mở lại đúng vị trí CFI.
 - [ ] Tạo highlight, ghi chú và bookmark, đổi cỡ chữ, khởi động lại và nhảy từ danh sách annotation.
 

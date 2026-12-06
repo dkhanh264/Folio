@@ -1,0 +1,208 @@
+use crate::{
+    epub,
+    library::{Library, normalize},
+    model::*,
+};
+use std::{
+    fs,
+    io::{Cursor, Write},
+    sync::Arc,
+};
+use tempfile::tempdir;
+use zip::{ZipWriter, write::SimpleFileOptions};
+
+fn book_archive(title: &str, protected: bool, legacy: bool) -> Vec<u8> {
+    let directory = r#"<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OPS/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#;
+    let legacy_tag = if legacy {
+        r#"<meta name="cover" content="cover"/>"#
+    } else {
+        ""
+    };
+    let properties = if legacy {
+        ""
+    } else {
+        "properties=\"cover-image\""
+    };
+    let opf = format!(
+        r#"<package xmlns="http://www.idpf.org/2007/opf" version="{}"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>{title}</dc:title><dc:creator>Đặng Thùy Trâm</dc:creator><dc:language>vi</dc:language>{legacy_tag}</metadata><manifest><item id="chapter" media-type="application/xhtml+xml" href="chapter.xhtml"/><item id="cover" {properties} media-type="image/gif" href="Art%20Work.gif"/></manifest><spine><itemref idref="chapter"/></spine></package>"#,
+        if legacy { "2.0" } else { "3.0" }
+    );
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let mut files: Vec<(&str, &[u8])> = vec![
+        ("mimetype", b"application/epub+zip"), ("META-INF/container.xml", directory.as_bytes()), ("OPS/book.opf", opf.as_bytes()),
+        ("OPS/chapter.xhtml", b"<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Folio</title></head><body><p>Folio</p></body></html>"),
+        ("OPS/Art Work.gif", b"GIF89a"),
+    ];
+    if protected {
+        files.push(("META-INF/encryption.xml", br#"<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><EncryptedData xmlns="http://www.w3.org/2001/04/xmlenc#"><EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#aes256-cbc"/></EncryptedData></encryption>"#));
+    }
+    for (path, data) in files {
+        zip.start_file(path, options).unwrap();
+        zip.write_all(data).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+#[test]
+fn reads_epub2_and_epub3_metadata_and_packaged_cover() {
+    for legacy in [true, false] {
+        let book = epub::read(Cursor::new(book_archive("Đường vào sách", false, legacy))).unwrap();
+        assert_eq!(book.title.as_deref(), Some("Đường vào sách"));
+        assert_eq!(book.author, "Đặng Thùy Trâm");
+        assert_eq!(book.language, "vi");
+        assert_eq!(book.cover.unwrap().mime, "image/gif");
+    }
+}
+
+#[test]
+fn rejects_broken_and_encrypted_epub() {
+    let invalid = epub::read(Cursor::new(b"invalid archive")).err().unwrap();
+    assert_eq!(invalid.code, ErrorCode::InvalidEpub);
+    let protected = epub::read(Cursor::new(book_archive("Protected book", true, false)))
+        .err()
+        .unwrap();
+    assert_eq!(protected.code, ErrorCode::ProtectedEpub);
+}
+
+#[test]
+fn vietnamese_search_normalizes_case_combining_marks_and_crossed_d() {
+    assert_eq!(normalize("  Đặng THU\u{300}Y   Trâm "), "dang thuy tram");
+    assert_eq!(normalize("đường ĐI"), "duong di");
+}
+
+#[test]
+fn library_persists_imports_changes_and_deletes_files() {
+    let temp = tempdir().unwrap();
+    let root = temp.path().join("data");
+    let source = temp.path().join("source.epub");
+    let replacement = temp.path().join("replacement.gif");
+    fs::write(&source, book_archive("Đường vào sách", false, false)).unwrap();
+    fs::write(&replacement, b"GIF87a").unwrap();
+    let database = Library::open(root.clone()).unwrap();
+    let mut progress = Vec::new();
+    database
+        .import(&source, |read, size| progress.push((read, size)))
+        .unwrap();
+    assert_eq!(progress.first().unwrap().0, 0);
+    let (read, size) = progress.last().unwrap();
+    assert_eq!(read, size);
+    assert_eq!(
+        database.import(&source, |_, _| {}).unwrap_err().code,
+        ErrorCode::Duplicate
+    );
+    let collection = database.save_collection(None, "Đọc hè").unwrap();
+    assert_eq!(
+        database.save_collection(None, " DOC HE ").unwrap_err().code,
+        ErrorCode::DuplicateCollection
+    );
+    let all = database
+        .snapshot(LibraryFilter {
+            query: "dang thuy tram".to_owned(),
+            ..Default::default()
+        })
+        .unwrap();
+    let book = &all.books[0];
+    let id = book.id.clone();
+    let original_cover = book.cover_key.clone().unwrap();
+    assert!(
+        database
+            .cover(&id)
+            .unwrap()
+            .unwrap()
+            .starts_with("data:image/gif;base64,")
+    );
+    database
+        .update(BookUpdate {
+            id: id.clone(),
+            title: "Sách đã sửa".to_owned(),
+            author: book.author.clone(),
+            language: "vi-VN".to_owned(),
+            status: BookStatus::Reading,
+            collection_ids: vec![collection.clone()],
+        })
+        .unwrap();
+    database.replace_cover(&id, &replacement).unwrap();
+    assert!(!root.join("covers").join(original_cover).exists());
+    database
+        .save_collection(Some(&collection), "Mùa hè")
+        .unwrap();
+    drop(database);
+
+    let database = Library::open(root.clone()).unwrap();
+    let results = database
+        .snapshot(LibraryFilter {
+            query: "sach da sua".to_owned(),
+            status: Some(BookStatus::Reading),
+            collection_id: Some(collection.clone()),
+            sort: BookSort::Title,
+        })
+        .unwrap();
+    assert_eq!(results.total, 1);
+    assert_eq!(results.books[0].language, "vi-VN");
+    assert_eq!(results.collections[0].book_count, 1);
+    assert_eq!(results.collections[0].name, "Mùa hè");
+    database.delete_collection(&collection).unwrap();
+    assert_eq!(database.snapshot(Default::default()).unwrap().total, 1);
+    database.delete(&id).unwrap();
+    assert_eq!(database.snapshot(Default::default()).unwrap().total, 0);
+    for folder in ["books", "covers"] {
+        assert_eq!(fs::read_dir(root.join(folder)).unwrap().count(), 0);
+    }
+    assert!(source.exists());
+}
+
+#[test]
+fn concurrent_imports_keep_one_book_and_one_copy() {
+    let temp = tempdir().unwrap();
+    let root = temp.path().join("data");
+    let source = temp.path().join("reading.epub");
+    fs::write(&source, book_archive("Một cuốn sách", false, false)).unwrap();
+    let library = Arc::new(Library::open(root.clone()).unwrap());
+    let results = std::thread::scope(|scope| {
+        let first = scope.spawn(|| library.import(&source, |_, _| {}));
+        let second = scope.spawn(|| library.import(&source, |_, _| {}));
+        [first.join().unwrap(), second.join().unwrap()]
+    });
+    assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+    assert_eq!(
+        results.into_iter().find_map(Result::err).unwrap().code,
+        ErrorCode::Duplicate
+    );
+    assert_eq!(library.snapshot(Default::default()).unwrap().total, 1);
+    assert_eq!(fs::read_dir(root.join("books")).unwrap().count(), 1);
+}
+
+#[test]
+#[ignore = "requires EPUBs downloaded using scripts/fetch-fixtures.mjs"]
+fn import_twenty_public_epubs_and_reopen() {
+    let fixture_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures");
+    let files = fs::read_dir(fixture_dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "epub")
+        })
+        .take(20)
+        .collect::<Vec<_>>();
+    assert_eq!(files.len(), 20);
+    let temp = tempdir().unwrap();
+    let library = Library::open(temp.path().to_path_buf()).unwrap();
+    for source in &files {
+        library
+            .import(source, |_, _| {})
+            .unwrap_or_else(|error| panic!("{}: {error}", source.display()));
+    }
+    assert_eq!(
+        library.import(&files[0], |_, _| {}).unwrap_err().code,
+        ErrorCode::Duplicate
+    );
+    drop(library);
+    let library = Library::open(temp.path().to_path_buf()).unwrap();
+    let snapshot = library.snapshot(Default::default()).unwrap();
+    assert_eq!(snapshot.total, 20);
+    assert!(snapshot.books.iter().all(|book| !book.title.is_empty()));
+    assert!(snapshot.books.iter().any(|book| book.cover_key.is_some()));
+}

@@ -1,0 +1,19 @@
+{
+  "identifier": "library",
+  "description": "Local library operations for the main Folio window",
+  "windows": ["main"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-list-library",
+    "allow-pick-epubs",
+    "allow-take-open-files",
+    "allow-import-books",
+    "allow-book-cover",
+    "allow-edit-book",
+    "allow-choose-cover",
+    "allow-delete-book",
+    "allow-save-collection",
+    "allow-delete-collection"
+  ]
+}
