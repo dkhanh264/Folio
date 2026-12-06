@@ -287,16 +287,16 @@ pub fn run() {
     let app = builder
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            app.manage(speech::SpeechEngine::new(app.path().resource_dir().ok()));
-            let library = app
-                .path()
-                .app_data_dir()
-                .map_err(|error| error.to_string())
-                .and_then(|path| {
-                    Library::open(path)
-                        .map(Arc::new)
-                        .map_err(|error| error.to_string())
-                });
+            let data = app.path().app_data_dir();
+            app.manage(speech::SpeechEngine::new(
+                app.path().resource_dir().ok(),
+                data.as_ref().ok().cloned(),
+            ));
+            let library = data.map_err(|error| error.to_string()).and_then(|path| {
+                Library::open(path)
+                    .map(Arc::new)
+                    .map_err(|error| error.to_string())
+            });
             app.manage(LibraryState(library));
             #[cfg(any(windows, target_os = "linux"))]
             if let Ok(directory) = std::env::current_dir() {
@@ -327,6 +327,7 @@ pub fn run() {
             save_annotation,
             delete_annotation,
             speech::speech_voices,
+            speech::speech_download_vivos,
             speech::speech_start,
             speech::speech_enqueue,
             speech::speech_control,

@@ -19,6 +19,7 @@ fn main() {
         "save_annotation",
         "delete_annotation",
         "speech_voices",
+        "speech_download_vivos",
         "speech_start",
         "speech_enqueue",
         "speech_control",

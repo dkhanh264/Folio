@@ -1,4 +1,4 @@
-use super::{sherpa::Synthesizer, text_norm};
+use super::{packs, sherpa::Synthesizer, text_norm};
 use crate::model::{SpeechVoice, VoiceEngine};
 use sha2::{Digest, Sha256};
 use std::{
@@ -12,14 +12,50 @@ use std::{
     },
 };
 
-pub const VOICE_ID: &str = "piper:vi-VN:vais1000";
+const VAIS1000: &str = "piper:vi-VN:vais1000";
+const VIVOS: &str = "piper:vi-VN:vivos:";
+pub const VIVOS_SPEAKERS: u8 = 65;
 
-pub fn voice() -> SpeechVoice {
-    SpeechVoice {
-        id: VOICE_ID.into(),
-        name: "Piper – VAIS1000".into(),
-        language: "vi-VN".into(),
-        engine: VoiceEngine::Piper,
+#[derive(Clone, Copy)]
+pub enum Voice {
+    Vais1000,
+    Vivos(u8),
+}
+
+impl Voice {
+    pub fn from_id(id: &str) -> Option<Self> {
+        if id == VAIS1000 {
+            return Some(Self::Vais1000);
+        }
+        let speaker = id.strip_prefix(VIVOS)?.parse::<u8>().ok()?;
+        (speaker < VIVOS_SPEAKERS).then_some(Self::Vivos(speaker))
+    }
+
+    pub fn describe(self) -> SpeechVoice {
+        let (id, name) = match self {
+            Self::Vais1000 => (VAIS1000.into(), "Piper – VAIS1000".into()),
+            Self::Vivos(speaker) => (
+                format!("{VIVOS}{speaker}"),
+                format!("Piper – VIVOS {:02}", speaker + 1),
+            ),
+        };
+        SpeechVoice {
+            id,
+            name,
+            language: "vi-VN".into(),
+            engine: VoiceEngine::Piper,
+        }
+    }
+
+    fn speaker(self) -> i32 {
+        match self {
+            Self::Vais1000 => 0,
+            Self::Vivos(speaker) => i32::from(speaker),
+        }
+    }
+
+    fn vivos(self) -> bool {
+        matches!(self, Self::Vivos(_))
     }
 }
 
@@ -78,17 +114,34 @@ impl Pack {
         None
     }
 
-    fn open(&self) -> Result<Synthesizer, String> {
-        for (name, expected) in ASSETS {
+    fn open(&self, vivos: Option<&Path>) -> Result<Synthesizer, String> {
+        for &(name, expected) in &ASSETS[if vivos.is_some() { 2 } else { 0 }..] {
             if !matches_hash(&self.voice.join(name), expected).map_err(|err| err.to_string())? {
                 return Err(format!("Invalid SHA-256 for voice asset {name}"));
             }
         }
-        Synthesizer::open(&self.dll, &self.voice)
+        if let Some(path) = vivos {
+            packs::verify_vivos(path)?;
+            Synthesizer::open(
+                &self.dll,
+                &self.voice,
+                path,
+                packs::VIVOS_MODEL,
+                (0.667, 0.8),
+            )
+        } else {
+            Synthesizer::open(
+                &self.dll,
+                &self.voice,
+                &self.voice,
+                ASSETS[0].0,
+                (0.5, 0.333),
+            )
+        }
     }
 }
 
-fn matches_hash(path: &Path, expected: &str) -> io::Result<bool> {
+pub(super) fn matches_hash(path: &Path, expected: &str) -> io::Result<bool> {
     let mut file = File::open(path)?;
     let mut sha = Sha256::new();
     let mut buffer = [0; 64 * 1024];
@@ -110,19 +163,35 @@ fn matches_hash(path: &Path, expected: &str) -> io::Result<bool> {
 pub type Wave = Vec<u8>;
 
 pub struct Job {
+    pub voice: Voice,
     pub text: String,
     pub rate: f64,
     pub cancelled: Arc<AtomicBool>,
     pub respond: Box<dyn FnOnce(Result<Wave, String>) + Send>,
 }
 
-pub fn start(pack: Pack) -> Option<Sender<Job>> {
+pub fn start(pack: Pack, vivos: Option<PathBuf>) -> Option<Sender<Job>> {
     let (sender, receiver) = mpsc::channel::<Job>();
     std::thread::Builder::new()
         .name("folio-piper".into())
         .spawn(move || {
-            let model = pack.open();
+            let mut current_vivos = false;
+            let mut model = pack.open(None);
             while let Ok(job) = receiver.recv() {
+                if job.cancelled.load(Ordering::Relaxed) {
+                    continue;
+                }
+                if job.voice.vivos() != current_vivos || model.is_err() {
+                    current_vivos = job.voice.vivos();
+                    model = if current_vivos {
+                        vivos
+                            .as_deref()
+                            .ok_or_else(|| "VIVOS voice pack is unavailable".to_owned())
+                            .and_then(|path| pack.open(Some(path)))
+                    } else {
+                        pack.open(None)
+                    };
+                }
                 if job.cancelled.load(Ordering::Relaxed) {
                     continue;
                 }
@@ -142,11 +211,25 @@ pub fn start(pack: Pack) -> Option<Sender<Job>> {
 fn synthesize(model: &Synthesizer, request: &Job) -> Result<Wave, String> {
     let text = text_norm::vietnamese(&request.text);
     let speed = request.rate.clamp(0.5, 3.0) as f32;
-    let (samples, rate) = model.generate(&text, speed, &request.cancelled)?;
-    pcm_wave(&samples, rate)
+    let (samples, rate) =
+        model.generate(&text, speed, request.voice.speaker(), &request.cancelled)?;
+    pcm_wave(trim_silence(&samples, rate), rate)
 }
 
-fn pcm_wave(samples: &[f32], rate: u32) -> Result<Wave, String> {
+fn trim_silence(samples: &[f32], rate: u32) -> &[f32] {
+    let active = |sample: &f32| sample.abs() >= 0.002;
+    let Some(first) = samples.iter().position(active) else {
+        return samples;
+    };
+    let Some(last) = samples.iter().rposition(active) else {
+        return samples;
+    };
+    let start = first.saturating_sub((rate / 50) as usize);
+    let end = (last + 1 + (rate / 10) as usize).min(samples.len());
+    &samples[start..end]
+}
+
+pub(super) fn pcm_wave(samples: &[f32], rate: u32) -> Result<Wave, String> {
     let data_size = u32::try_from(samples.len())
         .ok()
         .and_then(|size| size.checked_mul(2))
@@ -177,7 +260,7 @@ fn pcm_wave(samples: &[f32], rate: u32) -> Result<Wave, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Pack, pcm_wave, synthesize};
+    use super::{Pack, pcm_wave, synthesize, trim_silence};
     use std::{
         path::PathBuf,
         sync::{Arc, atomic::AtomicBool},
@@ -197,6 +280,16 @@ mod tests {
     }
 
     #[test]
+    fn trims_padding_and_preserves_the_spoken_frames() {
+        let mut samples = vec![0.0; 250];
+        samples[100..120].fill(0.02);
+        let trimmed = trim_silence(&samples, 1_000);
+        assert_eq!(trimmed.len(), 140);
+        assert_eq!(&trimmed[20..40], &samples[100..120]);
+        assert_eq!(trim_silence(&samples[..100], 1_000).len(), 100);
+    }
+
+    #[test]
     #[ignore = "requires the downloaded Piper voice and sherpa-onnx DLL"]
     fn bundled_piper_generates_real_vietnamese_pcm() {
         let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("neural-assets");
@@ -205,12 +298,13 @@ mod tests {
             voice: assets.join("voices/piper-vi"),
         };
         let start = Instant::now();
-        let model = pack.open().unwrap();
+        let model = pack.open(None).unwrap();
         let load = start.elapsed();
         let start = Instant::now();
         let wave = synthesize(
             &model,
             &super::Job {
+                voice: super::Voice::Vais1000,
                 text: "Hôm nay là ngày 15/03/2026. Gió nhẹ thổi qua một cánh đồng xanh.".into(),
                 rate: 1.0,
                 cancelled: Arc::new(AtomicBool::new(false)),

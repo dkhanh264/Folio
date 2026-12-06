@@ -20,6 +20,7 @@ pub enum ErrorCode {
     SpeechUnavailable,
     SpeechFailed,
     PiperUnavailable,
+    VoiceDownloadFailed,
 }
 
 #[derive(Debug, Serialize, thiserror::Error)]
@@ -327,7 +328,15 @@ pub struct SpeechVoice {
     pub engine: VoiceEngine,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceLibrary {
+    pub voices: Vec<SpeechVoice>,
+    pub vivos_downloadable: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct SpokenSentence {
@@ -406,6 +415,7 @@ fn ipc_bindings_match_rust() {
         Annotation::decl(&config),
         VoiceEngine::decl(&config),
         SpeechVoice::decl(&config),
+        VoiceLibrary::decl(&config),
         SpokenSentence::decl(&config),
         SpeechBatch::decl(&config),
         SpeechOptions::decl(&config),

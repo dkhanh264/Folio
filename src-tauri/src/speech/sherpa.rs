@@ -208,7 +208,13 @@ fn c_path(path: &Path) -> Result<CString, String> {
 }
 
 impl Synthesizer {
-    pub fn open(dll: &Path, voice: &Path) -> Result<Self, String> {
+    pub fn open(
+        dll: &Path,
+        pronunciation: &Path,
+        voice: &Path,
+        model_name: &str,
+        noise: (f32, f32),
+    ) -> Result<Self, String> {
         let ort = Dll::open(&dll.with_file_name("onnxruntime.dll"))?;
         let dll = Dll::open(dll)?;
 
@@ -231,18 +237,18 @@ impl Synthesizer {
         let destroy = symbol!("SherpaOnnxDestroyOfflineTts", Destroy);
         let generate = symbol!("SherpaOnnxOfflineTtsGenerateWithConfig", Generate);
         let release = symbol!("SherpaOnnxDestroyOfflineTtsGeneratedAudio", ReleaseAudio);
-        let model = c_path(&voice.join("vi_VN-vais1000-medium.onnx"))?;
-        let lexicon = c_path(&voice.join("lexicon-vi.txt"))?;
+        let model = c_path(&voice.join(model_name))?;
+        let lexicon = c_path(&pronunciation.join("lexicon-vi.txt"))?;
         let tokens = c_path(&voice.join("tokens.txt"))?;
-        let rules = c_path(&voice.join("vietnamese_tn.fst"))?;
+        let rules = c_path(&pronunciation.join("vietnamese_tn.fst"))?;
         let config = Config {
             model: Models {
                 vits: Vits {
                     model: model.as_ptr(),
                     lexicon: lexicon.as_ptr(),
                     tokens: tokens.as_ptr(),
-                    noise_scale: 0.5,
-                    noise_scale_w: 0.333,
+                    noise_scale: noise.0,
+                    noise_scale_w: noise.1,
                     length_scale: 1.0,
                     ..Vits::default()
                 },
@@ -271,6 +277,7 @@ impl Synthesizer {
         &self,
         text: &str,
         speed: f32,
+        sid: i32,
         stop: &AtomicBool,
     ) -> Result<(Vec<f32>, u32), String> {
         unsafe extern "C" fn progress(_: *const f32, _: i32, _: f32, context: *mut c_void) -> i32 {
@@ -280,6 +287,7 @@ impl Synthesizer {
         let config = Generation {
             silence_scale: 0.2,
             speed,
+            sid,
             ..Generation::default()
         };
         let raw = unsafe {

@@ -71,3 +71,12 @@
 ## M6 — offline
 
 - [ ] Sau khi đã nhập sách và cài giọng, chạy lại luồng chính với firewall hoặc adapter tắt trên Windows, namespace `unshare -rn` trên Linux và Airplane Mode trên iPhone. Ghi kết quả kiểm tra request mạng và khôi phục thư viện từ ZIP.
+
+## Bản 0.7.0 — hàng đợi Piper và gói VIVOS
+
+- [x] Windows. Chạy tám đoạn PCM 500 ms trên cùng máy. Thời gian giữa tín hiệu bắt đầu đoạn đầu và đoạn cuối giảm từ 6.027 ms khi tạo trình phát mỗi đoạn xuống 3.379 ms với hàng đợi.
+- [x] Windows, hồ sơ thử riêng. Nút tải VIVOS báo lỗi và cho thử lại khi giả lập mất mạng. Khi có mạng, nút tải đúng gói, kiểm tra SHA-256 và hiển thị 65 giọng.
+- [x] Windows. Phát thử giọng VIVOS, đọc EPUB, tô sáng câu, tạm dừng và đổi giọng trong lúc tạm dừng. Mở lại Folio và phát thử VIVOS khi chặn Internet của bản thử.
+- [x] Windows. VAIS1000 đọc qua ranh giới hai chương. EPUB tiếng Anh vẫn dùng giọng Windows khi chọn theo ngôn ngữ.
+- [x] Khi thử đọc tiếng Việt, VIVOS bỏ qua một số ký hiệu thanh trong từ điển. Giao diện đánh dấu VIVOS là giọng thử nghiệm và giữ VAIS1000 làm giọng tự chọn.
+- [x] Cài và mở Folio 0.7.0 từ bộ cài Windows NSIS. Đã xác minh runtime Piper đi kèm và giữ cả ba sách cùng ba vị trí đọc.

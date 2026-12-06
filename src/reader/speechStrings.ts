@@ -18,6 +18,13 @@ export const speechStrings = {
     stop: 'Stop narration',
     options: 'Read aloud settings',
     preview: 'Preview voice',
+    downloadVivos: 'Download Piper VIVOS',
+    downloadingVivos: 'Downloading Piper VIVOS…',
+    vivosDetails: '65 Vietnamese voices · 33 MB · for noncommercial use',
+    vivosOffline:
+      'Internet is needed for the download. Voices play offline after installation.',
+    vivosLimit:
+      'VIVOS is experimental. Some Vietnamese tones may be spoken incorrectly.',
     rate: 'Reading speed',
     sleep: 'Sleep timer',
     noTimer: 'Off',
@@ -46,6 +53,13 @@ export const speechStrings = {
     stop: 'Dừng đọc',
     options: 'Tùy chọn đọc to',
     preview: 'Nghe thử giọng',
+    downloadVivos: 'Tải Piper VIVOS',
+    downloadingVivos: 'Đang tải Piper VIVOS…',
+    vivosDetails: '65 giọng tiếng Việt · 33 MB · dùng phi thương mại',
+    vivosOffline:
+      'Cần Internet để tải gói. Sau khi cài, các giọng phát ngoại tuyến.',
+    vivosLimit:
+      'VIVOS là giọng thử nghiệm và có thể đọc sai một số thanh tiếng Việt.',
     rate: 'Tốc độ đọc',
     sleep: 'Hẹn giờ dừng',
     noTimer: 'Tắt',

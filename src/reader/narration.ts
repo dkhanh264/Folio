@@ -50,6 +50,15 @@ export const idleNarration: NarrationState = {
   error: null,
 }
 
+function playbackChanged(previous: NarrationOptions, next: NarrationOptions) {
+  return (
+    previous.rate !== next.rate ||
+    previous.voiceId !== next.voiceId ||
+    previous.stopAfterMinutes !== next.stopAfterMinutes ||
+    previous.stopAtChapter !== next.stopAtChapter
+  )
+}
+
 interface Run {
   id: string
   lifetime: AbortController
@@ -414,6 +423,12 @@ export class Narrator {
     const run = this.#run
     if (!run) return this.start()
     if (!run.ready) return
+    if (
+      this.#state.status === 'paused' &&
+      this.#state.sentence &&
+      playbackChanged(run.options, this.#options)
+    )
+      return this.start(this.#state.sentence.id)
     const action = this.#state.status === 'paused' ? 'resume' : 'pause'
     try {
       await speechApi.control(run.id, action)
@@ -464,12 +479,7 @@ export class Narrator {
     const previous = this.#options
     this.#options = options
     if (this.#state.status !== 'playing' || !this.#state.sentence) return
-    if (
-      previous.rate !== options.rate ||
-      previous.voiceId !== options.voiceId ||
-      previous.stopAfterMinutes !== options.stopAfterMinutes ||
-      previous.stopAtChapter !== options.stopAtChapter
-    )
+    if (playbackChanged(previous, options))
       void this.start(this.#state.sentence.id)
   }
 

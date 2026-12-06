@@ -1,6 +1,6 @@
 # Folio
 
-Folio là dự án ứng dụng đọc EPUB và đọc to ngoại tuyến cho Windows, NixOS và iPhone. Bản M5 trên Windows đóng gói giọng tiếng Việt Piper VAIS1000.
+Folio là dự án ứng dụng đọc EPUB và đọc to ngoại tuyến cho Windows, NixOS và iPhone. Bản Windows có giọng tiếng Việt Piper VAIS1000 cài sẵn và tùy chọn tải thêm gói VIVOS.
 
 ## Dùng thư viện
 
@@ -11,6 +11,8 @@ Bấm bìa để đọc. **Mục lục** đưa bạn tới chương đã chọn.
 Bôi chọn một đoạn để tô một trong năm màu, gạch chân, ghi chú hoặc sao chép. Bấm biểu tượng đánh dấu ở thanh trên để lưu vị trí đầu trang. Mở **Dấu đọc** và chọn một mục để nhảy về đoạn đã lưu, kể cả khi đổi cỡ chữ. Bạn cũng có thể sửa ghi chú hoặc xóa dấu ngay trong danh sách.
 
 Trên Windows, bấm **Đọc to** để nghe từ câu đầu tiên đang hiển thị, hoặc bôi chọn chữ rồi bấm **Đọc từ đây**. Folio tô sáng câu đang đọc và tự lật trang. Sách tiếng Việt tự chọn Piper khi dùng tùy chọn **Theo ngôn ngữ sách**. Mở **Tùy chọn đọc to** để đổi giọng, thử giọng, đổi tốc độ hoặc đặt hẹn giờ. [Giọng đọc và nguồn gói cài](docs/VOICES.md)
+
+Bản 0.7.0 nối các câu Piper bằng cùng một hàng đợi âm thanh. Mở **Giọng đọc** rồi bấm **Tải Piper VIVOS** để thêm 65 giọng thử nghiệm. VIVOS cần mạng để tải lần đầu rồi phát ngoại tuyến.
 
 Trong một lần đo trên Windows, Piper bắt đầu phát sau 963 ms. Bài thử Rust đo RTF 0,045 với cùng model. [Kết quả kiểm thử](docs/QA.md#m5--piper-tiếng-việt)
 

@@ -75,9 +75,11 @@ const resources = {
         invalidAnnotation: 'Folio could not save this mark.',
         speechUnavailable: 'System voices are unavailable on this device.',
         speechFailed:
-          'Folio could not play the system voice. Try another voice or check your audio output.',
+          'Folio could not play this voice. Try another voice or check your audio output.',
         piperUnavailable:
           'The Vietnamese Piper voice could not start. Reinstall Folio to restore its offline voice files.',
+        voiceDownloadFailed:
+          'Folio could not download Piper VIVOS. Check your internet connection and try again.',
       },
     },
   },
@@ -152,9 +154,11 @@ const resources = {
         speechUnavailable:
           'Thiết bị này chưa có giọng hệ thống dùng được với Folio.',
         speechFailed:
-          'Folio không phát được giọng hệ thống. Hãy thử giọng khác hoặc kiểm tra thiết bị âm thanh.',
+          'Folio không phát được giọng này. Hãy thử giọng khác hoặc kiểm tra thiết bị âm thanh.',
         piperUnavailable:
           'Không mở được giọng Piper tiếng Việt. Hãy cài lại Folio để khôi phục các tệp giọng ngoại tuyến.',
+        voiceDownloadFailed:
+          'Folio không tải được Piper VIVOS. Hãy kiểm tra kết nối Internet và thử lại.',
       },
     },
   },

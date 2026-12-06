@@ -4,6 +4,10 @@ use tauri::{State, ipc::Channel};
 #[cfg(windows)]
 mod neural;
 #[cfg(windows)]
+mod packs;
+#[cfg(windows)]
+mod piper_player;
+#[cfg(windows)]
 mod sherpa;
 #[cfg(windows)]
 mod text_norm;
@@ -30,17 +34,36 @@ pub struct SpeechEngine;
 
 #[cfg(not(windows))]
 impl SpeechEngine {
-    pub fn new(_: Option<std::path::PathBuf>) -> Self {
+    pub fn new(_: Option<std::path::PathBuf>, _: Option<std::path::PathBuf>) -> Self {
         Self
     }
 }
 
 #[tauri::command]
-pub async fn speech_voices(state: State<'_, SpeechEngine>) -> LibraryResult<Vec<SpeechVoice>> {
+pub async fn speech_voices(state: State<'_, SpeechEngine>) -> LibraryResult<VoiceLibrary> {
     #[cfg(windows)]
     {
-        let piper = state.has_piper();
-        crate::background(move || windows::voices(piper)).await
+        let (piper, packs) = state.voice_resources();
+        crate::background(move || windows::voices(piper, packs.as_deref())).await
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = state;
+        Err(unavailable())
+    }
+}
+
+#[tauri::command]
+pub async fn speech_download_vivos(state: State<'_, SpeechEngine>) -> LibraryResult<VoiceLibrary> {
+    #[cfg(windows)]
+    {
+        let (piper, store) = state.voice_resources();
+        let store = store.filter(|_| piper).ok_or_else(unavailable)?;
+        crate::background(move || {
+            store.install_vivos()?;
+            windows::voices(piper, Some(&store))
+        })
+        .await
     }
     #[cfg(not(windows))]
     {

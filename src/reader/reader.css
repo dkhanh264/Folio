@@ -167,6 +167,17 @@
   display: flex;
   align-items: center;
 }
+.reader-voice-pack {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 0.35rem;
+  font-size: 0.82rem;
+}
+.reader-voice-pack p {
+  margin: 0;
+}
 .reader-shell input[type='range'],
 .reader-shell input[type='checkbox'] {
   accent-color: var(--accent);

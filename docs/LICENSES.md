@@ -8,6 +8,8 @@ Bộ cài chứa Piper VAIS1000 tại commit `b9110752e0ab85cfcf6fc4606b9a08df4c
 
 sherpa-onnx 2.0.3 dùng Apache-2.0. ONNX Runtime 1.28.2 dùng MIT kèm thông báo thành phần bên thứ ba. Gói cài chứa model card, thông báo nguồn, giấy phép sherpa-onnx và văn bản ONNX Runtime cạnh model. M5 dùng từ điển tiếng Việt và luật FST của sherpa-onnx. [sherpa-onnx 2.0.3](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.3) · [Cấu hình Piper tiếng Việt bằng từ điển](https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/vits.html)
 
+VIVOS là gói tùy chọn tải trực tiếp từ kho phát hành sherpa-onnx theo SHA-256 đã ghim. Folio giữ model card cùng trọng số và bảng token. Model card ghi dữ liệu VIVOS theo CC BY-NC-SA 4.0. [Model card](https://huggingface.co/rhasspy/piper-voices/blob/main/vi/vi_VN/vivos/x_low/MODEL_CARD) · [Dữ liệu VIVOS](https://ailab.hcmus.edu.vn/vivos/) · [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)
+
 ## Các giọng Piper đã khảo sát
 
 Kích thước dưới đây tính theo byte của ONNX gốc. Model card ghi nguồn và điều khoản dữ liệu huấn luyện. Kiểm tra giấy phép phân phối trọng số, mô hình nền và bản archive của sherpa-onnx trước khi đưa voice pack vào bộ cài. [Danh mục Piper](https://huggingface.co/rhasspy/piper-voices/blob/main/voices.json) · [Các model VITS trong sherpa-onnx](https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/vits.html)

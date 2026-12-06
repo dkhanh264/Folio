@@ -15,7 +15,7 @@ import type {
   SpeechControl,
   SpeechEvent,
   SpeechOptions,
-  SpeechVoice,
+  VoiceLibrary,
 } from './ipc.generated'
 
 export const libraryApi = {
@@ -57,7 +57,8 @@ export const annotationApi = {
 }
 
 export const speechApi = {
-  voices: () => invoke<SpeechVoice[]>('speech_voices'),
+  voices: () => invoke<VoiceLibrary>('speech_voices'),
+  downloadVivos: () => invoke<VoiceLibrary>('speech_download_vivos'),
   start: (
     session: string,
     batch: SpeechBatch,
@@ -93,6 +94,7 @@ const codes: ReadonlySet<string> = new Set<ErrorCode>([
   'speechUnavailable',
   'speechFailed',
   'piperUnavailable',
+  'voiceDownloadFailed',
 ])
 
 export function errorKey(error: unknown) {

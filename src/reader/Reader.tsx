@@ -12,7 +12,7 @@ import { errorKey, readerApi, speechApi } from '../ipc'
 import type {
   ReaderSettings,
   ReadingPosition,
-  SpeechVoice,
+  VoiceLibrary,
 } from '../ipc.generated'
 import {
   AnnotationList,
@@ -101,7 +101,12 @@ export function Reader({
   const [reader, setReader] = useState<View | null>(null)
   const narrator = useRef<Narrator | null>(null)
   const [speech, setSpeech] = useState(idleNarration)
-  const [voices, setVoices] = useState<SpeechVoice[]>([])
+  const [voiceLibrary, setVoiceLibrary] = useState<VoiceLibrary>({
+    voices: [],
+    vivosDownloadable: false,
+  })
+  const [downloadBusy, setDownloadBusy] = useState(false)
+  const [downloadError, setDownloadError] = useState<string | null>(null)
   const [speechOptions, setSpeechOptions] = useState(defaultNarrationOptions)
   const ready = reader !== null
   const annotations = useReaderAnnotations(id, reader)
@@ -168,7 +173,7 @@ export function Reader({
     void speechApi
       .voices()
       .then((result) => {
-        if (active) setVoices(result)
+        if (active) setVoiceLibrary(result)
       })
       .catch(() => undefined)
     return () => {
@@ -527,6 +532,17 @@ export function Reader({
             </button>
             <button
               type="button"
+              className="button"
+              disabled={!ready}
+              aria-expanded={panel === 'narration'}
+              onClick={() =>
+                setPanel(panel === 'narration' ? null : 'narration')
+              }
+            >
+              {t('speech.voice')}
+            </button>
+            <button
+              type="button"
               className="button reader-bookmark"
               disabled={
                 !ready || !page || !annotations.loaded || annotations.busy
@@ -614,7 +630,20 @@ export function Reader({
             )}
             {panel === 'narration' && (
               <NarrationSettings
-                voices={voices}
+                library={voiceLibrary}
+                downloadBusy={downloadBusy}
+                downloadError={downloadError}
+                download={() => {
+                  setDownloadBusy(true)
+                  setDownloadError(null)
+                  void speechApi
+                    .downloadVivos()
+                    .then(setVoiceLibrary)
+                    .catch((error: unknown) =>
+                      setDownloadError(errorKey(error)),
+                    )
+                    .finally(() => setDownloadBusy(false))
+                }}
                 options={speechOptions}
                 change={(options) => {
                   setSpeechOptions(options)

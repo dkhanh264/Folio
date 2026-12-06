@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next'
-import type { SpeechVoice } from '../ipc.generated'
+import type { VoiceLibrary } from '../ipc.generated'
 import type { NarrationOptions, NarrationState, Narrator } from './narration'
 
 export function NarrationPlayer({
@@ -86,19 +86,26 @@ export function NarrationPlayer({
 }
 
 export function NarrationSettings({
-  voices,
+  library,
+  download,
+  downloadBusy,
+  downloadError,
   options,
   change,
   narrator,
   active,
 }: {
-  voices: SpeechVoice[]
+  library: VoiceLibrary
+  download: () => void
+  downloadBusy: boolean
+  downloadError: string | null
   options: NarrationOptions
   change: (options: NarrationOptions) => void
   narrator: Narrator | null
   active: boolean
 }) {
   const { t } = useTranslation()
+  const { voices, vivosDownloadable } = library
   const chosen = voices.find((voice) => voice.id === options.voiceId)
   return (
     <div className="reader-options">
@@ -119,6 +126,9 @@ export function NarrationSettings({
           ))}
         </select>
       </label>
+      {chosen?.id.startsWith('piper:vi-VN:vivos:') && (
+        <p className="muted">{t('speech.vivosLimit')}</p>
+      )}
       <button
         className="button"
         type="button"
@@ -128,7 +138,7 @@ export function NarrationSettings({
             const vietnamese = /^vi(?:-|$)/i.test(chosen.language)
             void narrator?.preview(
               vietnamese
-                ? 'Xin chào. Đây là giọng đọc thử tiếng Việt của Folio.'
+                ? 'Xin chào. Mời bạn nghe thử giọng đọc tiếng Việt.'
                 : 'Hello. This is a sample of the system voice in Folio.',
               chosen.language,
             )
@@ -137,6 +147,24 @@ export function NarrationSettings({
       >
         {t('speech.preview')}
       </button>
+      {vivosDownloadable && (
+        <section className="reader-voice-pack">
+          <p>{t('speech.vivosDetails')}</p>
+          <p className="muted">{t('speech.vivosOffline')}</p>
+          <p className="muted">{t('speech.vivosLimit')}</p>
+          <button
+            className="button"
+            type="button"
+            disabled={downloadBusy}
+            onClick={download}
+          >
+            {t(
+              downloadBusy ? 'speech.downloadingVivos' : 'speech.downloadVivos',
+            )}
+          </button>
+          {downloadError && <p role="alert">{t(downloadError)}</p>}
+        </section>
+      )}
       <label>
         {t('speech.rate')}
         <select
