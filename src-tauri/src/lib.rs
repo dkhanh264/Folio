@@ -1,6 +1,7 @@
 mod epub;
 mod library;
 mod model;
+mod reader;
 
 #[cfg(test)]
 mod tests;
@@ -11,7 +12,10 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
-use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow, ipc::Channel};
+use tauri::{
+    AppHandle, Emitter, Manager, State, WebviewWindow,
+    ipc::{Channel, Response},
+};
 use tauri_plugin_dialog::{DialogExt, FileAccessMode, FilePath};
 
 struct LibraryState(Result<Arc<Library>, String>);
@@ -175,6 +179,48 @@ async fn delete_collection(state: State<'_, LibraryState>, id: String) -> Librar
     with_library(&state, move |library| library.delete_collection(&id)).await
 }
 
+#[tauri::command]
+async fn open_book(state: State<'_, LibraryState>, id: String) -> LibraryResult<ReaderBook> {
+    with_library(&state, move |library| library.open_book(&id)).await
+}
+
+#[tauri::command]
+async fn epub_entry(
+    state: State<'_, LibraryState>,
+    id: String,
+    name: String,
+) -> LibraryResult<Response> {
+    with_library(&state, move |library| {
+        library.read_entry(&id, &name).map(Response::new)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn save_reading_position(
+    state: State<'_, LibraryState>,
+    id: String,
+    position: ReadingPosition,
+) -> LibraryResult<()> {
+    with_library(&state, move |library| library.save_position(&id, position)).await
+}
+
+#[tauri::command]
+async fn reader_settings(state: State<'_, LibraryState>) -> LibraryResult<ReaderSettings> {
+    with_library(&state, Library::reader_settings).await
+}
+
+#[tauri::command]
+async fn save_reader_settings(
+    state: State<'_, LibraryState>,
+    settings: ReaderSettings,
+) -> LibraryResult<()> {
+    with_library(&state, move |library| {
+        library.save_reader_settings(settings)
+    })
+    .await
+}
+
 fn receive_files(app: &AppHandle, paths: impl IntoIterator<Item = PathBuf>) {
     let paths: Vec<_> = paths
         .into_iter()
@@ -240,6 +286,11 @@ pub fn run() {
             delete_book,
             save_collection,
             delete_collection,
+            open_book,
+            epub_entry,
+            save_reading_position,
+            reader_settings,
+            save_reader_settings,
         ])
         .build(tauri::generate_context!())
         .expect("Folio failed to start");

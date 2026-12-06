@@ -1,4 +1,8 @@
-# Giọng Piper dự kiến
+# Giấy phép thành phần
+
+Folio M2 đóng gói foliate-js theo giấy phép MIT và các font Literata, Noto Serif, Inter, Be Vietnam Pro theo SIL OFL 1.1. Bản cài mang theo các văn bản giấy phép đã ghim. [Nguồn foliate-js](../vendor/foliate-js/UPSTREAM.md) · [Văn bản giấy phép](../public/licenses/)
+
+## Giọng Piper dự kiến
 
 Kích thước dưới đây tính theo byte của ONNX gốc. Model card ghi nguồn và điều khoản dữ liệu huấn luyện. Kiểm tra giấy phép phân phối trọng số, mô hình nền và bản archive của sherpa-onnx trước khi đưa voice pack vào bộ cài. [Danh mục Piper](https://huggingface.co/rhasspy/piper-voices/blob/main/voices.json) · [Các model VITS trong sherpa-onnx](https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/vits.html)
 

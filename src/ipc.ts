@@ -6,6 +6,9 @@ import type {
   ImportSummary,
   LibraryFilter,
   LibrarySnapshot,
+  ReaderBook,
+  ReaderSettings,
+  ReadingPosition,
 } from './ipc.generated'
 
 export const libraryApi = {
@@ -27,6 +30,17 @@ export const libraryApi = {
   deleteCollection: (id: string) => invoke<void>('delete_collection', { id }),
 }
 
+export const readerApi = {
+  open: (id: string) => invoke<ReaderBook>('open_book', { id }),
+  entry: (id: string, name: string) =>
+    invoke<ArrayBuffer | number[]>('epub_entry', { id, name }),
+  savePosition: (id: string, position: ReadingPosition) =>
+    invoke<void>('save_reading_position', { id, position }),
+  settings: () => invoke<ReaderSettings>('reader_settings'),
+  saveSettings: (settings: ReaderSettings) =>
+    invoke<void>('save_reader_settings', { settings }),
+}
+
 const codes: ReadonlySet<string> = new Set<ErrorCode>([
   'invalidEpub',
   'protectedEpub',
@@ -39,6 +53,7 @@ const codes: ReadonlySet<string> = new Set<ErrorCode>([
   'emptyCollection',
   'duplicateCollection',
   'picker',
+  'invalidPosition',
 ])
 
 export function errorKey(error: unknown) {

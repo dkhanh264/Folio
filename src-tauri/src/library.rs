@@ -64,17 +64,21 @@ impl Library {
         db.busy_timeout(Duration::from_secs(5))?;
         db.execute_batch("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;")?;
         let migration = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        match migration.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))? {
-            0 => {
-                migration.execute_batch(include_str!("../migrations/001_library.sql"))?;
-                migration.pragma_update(None, "user_version", 1)?;
-            }
-            1 => {}
-            version => {
-                return Err(storage(format!(
-                    "Unsupported library database version {version}"
-                )));
-            }
+        let version = migration
+            .pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?
+            as usize;
+        let migrations = [
+            include_str!("../migrations/001_library.sql"),
+            include_str!("../migrations/002_reader.sql"),
+        ];
+        if version > migrations.len() {
+            return Err(storage(format!(
+                "Unsupported library database version {version}"
+            )));
+        }
+        for (index, sql) in migrations.iter().enumerate().skip(version) {
+            migration.execute_batch(sql)?;
+            migration.pragma_update(None, "user_version", index as i64 + 1)?;
         }
         migration.commit()?;
         let library = Self {
@@ -85,7 +89,7 @@ impl Library {
         Ok(library)
     }
 
-    fn connection(&self) -> LibraryResult<MutexGuard<'_, Connection>> {
+    pub(crate) fn connection(&self) -> LibraryResult<MutexGuard<'_, Connection>> {
         self.db.lock().map_err(storage)
     }
 
@@ -414,7 +418,7 @@ impl Library {
         )
     }
 
-    fn managed_path(&self, folder: &str, file: &str) -> Option<PathBuf> {
+    pub(crate) fn managed_path(&self, folder: &str, file: &str) -> Option<PathBuf> {
         let mut parts = Path::new(file).components();
         match (parts.next(), parts.next()) {
             (Some(Component::Normal(name)), None) => Some(self.root.join(folder).join(name)),

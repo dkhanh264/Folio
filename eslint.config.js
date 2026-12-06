@@ -9,6 +9,7 @@ export default tseslint.config(
       'coverage/**',
       'src-tauri/gen/**',
       'src-tauri/target/**',
+      'vendor/foliate-js/**',
     ],
   },
   eslint.configs.recommended,

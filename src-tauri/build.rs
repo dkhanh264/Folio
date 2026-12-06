@@ -10,6 +10,11 @@ fn main() {
         "delete_book",
         "save_collection",
         "delete_collection",
+        "open_book",
+        "epub_entry",
+        "save_reading_position",
+        "reader_settings",
+        "save_reader_settings",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("Folio Tauri configuration is invalid");

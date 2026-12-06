@@ -1,9 +1,11 @@
 import i18next from 'i18next'
 import { initReactI18next } from 'react-i18next'
+import { readerStrings } from './reader/strings'
 
 const resources = {
   en: {
     translation: {
+      reader: readerStrings.en,
       library: 'Library',
       emptyTitle: 'Your library is empty',
       emptyDescription: 'Import an EPUB to start your library.',
@@ -67,11 +69,13 @@ const resources = {
         duplicateCollection: 'A collection already has this name.',
         picker: 'The selected file could not be opened.',
         unexpected: 'Folio could not complete the operation. Try again.',
+        invalidPosition: 'Folio could not save this position in the book.',
       },
     },
   },
   vi: {
     translation: {
+      reader: readerStrings.vi,
       library: 'Thư viện',
       emptyTitle: 'Thư viện chưa có sách',
       emptyDescription: 'Nhập một tệp EPUB để bắt đầu.',
@@ -134,6 +138,7 @@ const resources = {
         duplicateCollection: 'Tên bộ sưu tập này đã được dùng.',
         picker: 'Không mở được tệp đã chọn.',
         unexpected: 'Folio chưa hoàn tất thao tác. Hãy thử lại.',
+        invalidPosition: 'Folio không lưu được vị trí này trong sách.',
       },
     },
   },

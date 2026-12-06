@@ -5,6 +5,7 @@ import { BookEditor, CollectionEditor, statuses } from './LibraryDialogs'
 import { errorKey, libraryApi } from './ipc'
 import { useLibrary } from './libraryStore'
 import { useFileImports } from './useFileImports'
+import { Reader } from './reader/Reader'
 import type { BookSort, Collection } from './ipc.generated'
 
 const sorts: BookSort[] = ['recent', 'title', 'author', 'added']
@@ -93,6 +94,9 @@ export function LibraryApp() {
   } = useLibrary()
   const [view, setView] = useState<'library' | 'collections'>('library')
   const [editor, setEditor] = useState<Editor | null>(null)
+  const [reader, setReader] = useState<{ id: string; title: string } | null>(
+    null,
+  )
   const [picking, setPicking] = useState(false)
   const isDragging = useFileImports()
 
@@ -131,6 +135,19 @@ export function LibraryApp() {
       setPicking(false)
     }
   }
+
+  if (reader)
+    return (
+      <Reader
+        key={reader.id}
+        id={reader.id}
+        title={reader.title}
+        onBack={() => {
+          setReader(null)
+          void refresh()
+        }}
+      />
+    )
 
   const title =
     view === 'collections'
@@ -316,7 +333,13 @@ export function LibraryApp() {
                 <BookGrid
                   key={`${filter.collectionId}-${filter.status}-${filter.sort}`}
                   books={snapshot.books}
-                  open={(id) => setEditor({ kind: 'book', id })}
+                  open={(id) => {
+                    const selected = snapshot.books.find(
+                      (item) => item.id === id,
+                    )
+                    if (selected) setReader({ id, title: selected.title })
+                  }}
+                  details={(id) => setEditor({ kind: 'book', id })}
                 />
               ) : (
                 <section className="empty-library">

@@ -305,8 +305,31 @@ button:disabled {
   border-radius: 0.45rem;
 }
 
-.book-card:hover .book-title {
+.book-open {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border-radius: 0.45rem;
+}
+
+.book-open:hover .book-title {
   color: var(--accent);
+}
+
+.book-details-button {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  padding: 0.15rem 0.45rem;
+  border-radius: 0.35rem;
+  color: var(--accent);
+  background: var(--panel);
+  font-weight: 650;
+}
+
+.book-open .book-title,
+.book-open .book-author {
+  padding-right: 1.7rem;
 }
 
 .book-cover {

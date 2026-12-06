@@ -14,6 +14,12 @@
     "allow-choose-cover",
     "allow-delete-book",
     "allow-save-collection",
-    "allow-delete-collection"
+    "allow-delete-collection",
+    "allow-open-book",
+    "allow-epub-entry",
+    "allow-save-reading-position",
+    "allow-reader-settings",
+    "allow-save-reader-settings",
+    "core:window:allow-destroy"
   ]
 }

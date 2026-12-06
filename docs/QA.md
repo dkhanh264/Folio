@@ -27,9 +27,18 @@
 - [x] Windows. Build, cài nâng cấp và mở Folio 0.2.0 từ bộ cài NSIS.
 - [ ] Kiểm tra thêm lưới và nhập nhiều tệp bằng hộp thoại/kéo-thả. Trên NixOS và iPhone, kiểm tra **Mở bằng Folio** và cài đặt Finder trên iPhone khi có thiết bị.
 
-## M2–M3 — reader và annotation
+## M2 — reader
 
-- [ ] Mở EPUB tiếng Việt 5 MB và đo thời gian tới khi trang đầu hiển thị. Qua vài trang, đóng app và mở lại đúng vị trí CFI.
+- [x] Windows 11 24H2 x64. Mở EPUB Project Gutenberg, nhảy chương từ mục lục và lật thêm trang trong cùng chương của EPUB tiếng Việt.
+- [x] Hồ sơ thử Windows. Tìm `duong ve que nha` trong sách và nhảy tới kết quả có dấu. Đổi sang phông Be Vietnam Pro, Sepia và chế độ cuộn. WebView thử nghiệm không phát sinh request ngoài máy và script trong sách thử không chạy.
+- [x] Windows. Về thư viện rồi mở lại cùng CFI. Lật thêm trang, đóng cửa sổ Windows và khởi động lại. CFI, đoạn chữ đầu trang và chủ đề được khôi phục.
+- [x] Test Rust nâng cơ sở dữ liệu M1 lên M2 và kiểm tra sách, bộ sưu tập, CFI và tùy chọn. Vitest kiểm tra gộp cập nhật CFI và ghi lại khi thoát.
+- [x] Windows. Cài nâng cấp lên Folio 0.3.0, mở ứng dụng và xác minh dữ liệu thư viện cũ vẫn còn.
+- [x] Windows 11 24H2 x64. Trang đầu của bản minh họa _A Tale of Two Cities_ từ Project Gutenberg (7.922.995 byte) hiển thị sau 86 ms trong một lần đo.
+- [ ] Chưa chạy trình đọc M2 trên NixOS hay iPhone.
+
+## M3 — annotation
+
 - [ ] Tạo highlight, ghi chú và bookmark, đổi cỡ chữ, khởi động lại và nhảy từ danh sách annotation.
 
 ## M4–M6 — đọc to và offline

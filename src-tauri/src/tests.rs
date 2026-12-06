@@ -11,6 +11,73 @@ use std::{
 use tempfile::tempdir;
 use zip::{ZipWriter, write::SimpleFileOptions};
 
+#[test]
+fn upgrades_m1_library_and_restores_cfi_and_preferences() {
+    let temp = tempdir().unwrap();
+    let root = temp.path().to_path_buf();
+    let old = rusqlite::Connection::open(root.join("library.sqlite3")).unwrap();
+    old.execute_batch(include_str!("../migrations/001_library.sql"))
+        .unwrap();
+    old.pragma_update(None, "user_version", 1).unwrap();
+    old.execute_batch(
+        "INSERT INTO items (id,title,title_norm,author,author_norm,language,sha256,added_at)
+        VALUES ('old','Đường vào sách','duong vao sach','','','vi','old-hash',1);
+        INSERT INTO ebook_files VALUES ('old','existing.epub','epub',1);
+        INSERT INTO collections VALUES ('collection','Sách Việt','sach viet');
+        INSERT INTO collection_items VALUES ('collection','old');",
+    )
+    .unwrap();
+    fs::create_dir(root.join("books")).unwrap();
+    fs::write(
+        root.join("books/existing.epub"),
+        book_archive("Đường vào sách", false, false),
+    )
+    .unwrap();
+    drop(old);
+
+    let library = Library::open(root.clone()).unwrap();
+    let book = library.open_book("old").unwrap();
+    assert!(book.cfi.is_none());
+    assert_eq!(book.language, "vi");
+    assert!(
+        book.entries
+            .iter()
+            .any(|entry| entry.name == "OPS/chapter.xhtml")
+    );
+    assert!(
+        String::from_utf8(library.read_entry("old", "OPS/chapter.xhtml").unwrap())
+            .unwrap()
+            .contains("Folio")
+    );
+    assert!(library.read_entry("old", "../library.sqlite3").is_err());
+    let cfi = "epubcfi(/6/2[chapter]!/4/2/1:7)";
+    library
+        .save_position(
+            "old",
+            ReadingPosition {
+                cfi: cfi.to_owned(),
+                fraction: 0.37,
+                finished: false,
+            },
+        )
+        .unwrap();
+    let settings = ReaderSettings {
+        theme: ReaderTheme::Sepia,
+        font: ReaderFont::BeVietnamPro,
+        ..Default::default()
+    };
+    library.save_reader_settings(settings).unwrap();
+    drop(library);
+
+    let library = Library::open(root).unwrap();
+    assert_eq!(library.open_book("old").unwrap().cfi.as_deref(), Some(cfi));
+    assert_eq!(library.reader_settings().unwrap(), settings);
+    let snapshot = library.snapshot(Default::default()).unwrap();
+    assert_eq!(snapshot.books[0].status, BookStatus::Reading);
+    assert_eq!(snapshot.books[0].progress_pct, 37.0);
+    assert_eq!(snapshot.books[0].collection_ids, ["collection"]);
+}
+
 fn book_archive(title: &str, protected: bool, legacy: bool) -> Vec<u8> {
     let directory = r#"<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OPS/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#;
     let legacy_tag = if legacy {
