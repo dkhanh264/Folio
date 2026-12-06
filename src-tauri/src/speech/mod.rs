@@ -2,6 +2,12 @@ use crate::model::*;
 use tauri::{State, ipc::Channel};
 
 #[cfg(windows)]
+mod neural;
+#[cfg(windows)]
+mod sherpa;
+#[cfg(windows)]
+mod text_norm;
+#[cfg(windows)]
 mod windows;
 
 fn unavailable() -> LibraryError {
@@ -24,17 +30,23 @@ pub struct SpeechEngine;
 
 #[cfg(not(windows))]
 impl SpeechEngine {
-    pub fn new() -> Self {
+    pub fn new(_: Option<std::path::PathBuf>) -> Self {
         Self
     }
 }
 
 #[tauri::command]
-pub async fn speech_voices() -> LibraryResult<Vec<SpeechVoice>> {
+pub async fn speech_voices(state: State<'_, SpeechEngine>) -> LibraryResult<Vec<SpeechVoice>> {
     #[cfg(windows)]
-    return crate::background(windows::voices).await;
+    {
+        let piper = state.has_piper();
+        crate::background(move || windows::voices(piper)).await
+    }
     #[cfg(not(windows))]
-    Err(unavailable())
+    {
+        let _ = state;
+        Err(unavailable())
+    }
 }
 
 #[tauri::command]

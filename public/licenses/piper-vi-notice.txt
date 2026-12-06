@@ -1,0 +1,15 @@
+Piper vi_VN-vais1000-medium
+
+Vietnamese VAIS-1000 speech corpus:
+https://ieee-dataport.org/documents/vais-1000-vietnamese-speech-synthesis-corpus
+
+The voice is based on speaker 92 (Cori Samuel) from Hi-Fi TTS:
+https://www.openslr.org/109/
+
+Training corpus attributions and terms: https://creativecommons.org/licenses/by/4.0/
+Upstream voice and model card:
+https://huggingface.co/rhasspy/piper-voices/tree/b9110752e0ab85cfcf6fc4606b9a08df4c5c1c25/vi/vi_VN/vais1000/medium
+
+Folio adds ONNX metadata and converts the Piper phoneme ID map to a Unicode
+token table compatible with the Vietnamese sherpa-onnx lexicon. The weights
+are otherwise preserved.

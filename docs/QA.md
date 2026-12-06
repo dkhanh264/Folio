@@ -58,6 +58,16 @@
 - [ ] Trên iPhone, bắt đầu gần cuối một chương và khóa màn hình. Nghe qua ranh giới chương, dùng play/pause và nút tai nghe, rồi mở lại để kiểm tra CFI. Thử cuộc gọi đến và rút tai nghe. Chưa kiểm chứng trên thiết bị thật.
 - [ ] Thử điều khiển qua SMTC trên Windows và MPRIS trên NixOS. Trên NixOS, kiểm tra âm thanh qua PipeWire, độ trễ khởi đầu, RTF, CPU, RAM và phát liên tục ít nhất 30 phút.
 
+## M5 — Piper tiếng Việt
+
+- [x] Windows 11 x64, hồ sơ riêng. Mở EPUB tiếng Việt ở giữa chương và chọn **Đọc từ đây**. Folio dùng Piper VAIS1000, tô sáng câu, tạm dừng và đọc tiếp. Khi mở EPUB tiếng Anh, chế độ tự chọn dùng giọng hệ thống.
+- [x] Windows. Chặn request Internet từ WebView và xác nhận Piper phát từ model cục bộ. Bấm **Đọc từ đây** đến lúc bắt đầu phát mất 963 ms trong một lần đo.
+- [x] Windows. Piper đọc từ đoạn 88 của chương 2 sang chương 3. Tiến trình Folio dùng khoảng 284 MiB tại thời điểm chuyển chương, chưa tính WebView2.
+- [x] Test Rust. Chuẩn hóa số, số thập phân, ngày, phần trăm, tiền, đơn vị và số La Mã. Model cục bộ tạo 5,18 giây PCM tiếng Việt trong 235 ms, RTF 0,045.
+- [x] Windows. Làm hỏng bảng token trên một bản sao thử. Folio báo lỗi giọng Piper và giữ cửa sổ đọc.
+- [x] Windows. Cài và mở Folio 0.6.0 từ NSIS. Đối chiếu SHA-256 của 13 tệp giọng và DLL, xác nhận Folio nạp runtime đi kèm. Cả ba sách và ba vị trí đọc vẫn còn.
+- [ ] Đo 30 phút phát liên tục và nghiệm thu backend Piper trên NixOS.
+
 ## M6 — offline
 
 - [ ] Sau khi đã nhập sách và cài giọng, chạy lại luồng chính với firewall hoặc adapter tắt trên Windows, namespace `unshare -rn` trên Linux và Airplane Mode trên iPhone. Ghi kết quả kiểm tra request mạng và khôi phục thư viện từ ZIP.

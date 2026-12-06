@@ -33,7 +33,9 @@ export function NarrationPlayer({
                   language: sentence.language,
                   voice: voice.name,
                 })
-              : voice.name}
+              : voice.engine === 'piper'
+                ? `${voice.name} · ${t('speech.offline')}`
+                : voice.name}
           </span>
         )}
         {status === 'loading' && (
@@ -111,7 +113,8 @@ export function NarrationSettings({
           <option value="">{t('speech.automaticVoice')}</option>
           {voices.map((voice) => (
             <option key={voice.id} value={voice.id}>
-              {voice.name} ({voice.language})
+              {voice.name} ({voice.language}
+              {voice.engine === 'piper' ? `, ${t('speech.offline')}` : ''})
             </option>
           ))}
         </select>
@@ -125,7 +128,7 @@ export function NarrationSettings({
             const vietnamese = /^vi(?:-|$)/i.test(chosen.language)
             void narrator?.preview(
               vietnamese
-                ? 'Xin chào. Đây là bản đọc thử giọng hệ thống trong Folio.'
+                ? 'Xin chào. Đây là giọng đọc thử tiếng Việt của Folio.'
                 : 'Hello. This is a sample of the system voice in Folio.',
               chosen.language,
             )

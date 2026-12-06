@@ -1,6 +1,6 @@
 # Folio
 
-Folio là dự án ứng dụng đọc EPUB và đọc to ngoại tuyến cho Windows, NixOS và iPhone. Bản M4 thêm đọc to bằng giọng hệ thống trên Windows.
+Folio là dự án ứng dụng đọc EPUB và đọc to ngoại tuyến cho Windows, NixOS và iPhone. Bản M5 trên Windows đóng gói giọng tiếng Việt Piper VAIS1000.
 
 ## Dùng thư viện
 
@@ -10,7 +10,9 @@ Bấm bìa để đọc. **Mục lục** đưa bạn tới chương đã chọn.
 
 Bôi chọn một đoạn để tô một trong năm màu, gạch chân, ghi chú hoặc sao chép. Bấm biểu tượng đánh dấu ở thanh trên để lưu vị trí đầu trang. Mở **Dấu đọc** và chọn một mục để nhảy về đoạn đã lưu, kể cả khi đổi cỡ chữ. Bạn cũng có thể sửa ghi chú hoặc xóa dấu ngay trong danh sách.
 
-Trên Windows, bấm **Đọc to** để nghe từ câu đầu tiên đang hiển thị, hoặc bôi chọn chữ rồi bấm **Đọc từ đây**. Folio tô sáng câu đang đọc và tự lật trang. Mở **Tùy chọn đọc to** trên thanh phát để chọn giọng hệ thống, đổi tốc độ, đặt hẹn giờ hoặc chọn cách theo dõi trang. Khi thiếu giọng khớp ngôn ngữ sách, Folio hiển thị tên giọng Windows đang dùng thay thế.
+Trên Windows, bấm **Đọc to** để nghe từ câu đầu tiên đang hiển thị, hoặc bôi chọn chữ rồi bấm **Đọc từ đây**. Folio tô sáng câu đang đọc và tự lật trang. Sách tiếng Việt tự chọn Piper khi dùng tùy chọn **Theo ngôn ngữ sách**. Mở **Tùy chọn đọc to** để đổi giọng, thử giọng, đổi tốc độ hoặc đặt hẹn giờ. [Giọng đọc và nguồn gói cài](docs/VOICES.md)
+
+Trong một lần đo trên Windows, Piper bắt đầu phát sau 963 ms. Bài thử Rust đo RTF 0,045 với cùng model. [Kết quả kiểm thử](docs/QA.md#m5--piper-tiếng-việt)
 
 ## Phát triển
 
@@ -18,6 +20,7 @@ Trên Windows, dùng Node và pnpm theo `.node-version` và `package.json`, cùn
 
 ```powershell
 pnpm install --frozen-lockfile
+pwsh -File scripts/fetch-neural.ps1
 pnpm tauri dev
 ```
 

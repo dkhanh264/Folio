@@ -76,6 +76,8 @@ const resources = {
         speechUnavailable: 'System voices are unavailable on this device.',
         speechFailed:
           'Folio could not play the system voice. Try another voice or check your audio output.',
+        piperUnavailable:
+          'The Vietnamese Piper voice could not start. Reinstall Folio to restore its offline voice files.',
       },
     },
   },
@@ -151,6 +153,8 @@ const resources = {
           'Thiết bị này chưa có giọng hệ thống dùng được với Folio.',
         speechFailed:
           'Folio không phát được giọng hệ thống. Hãy thử giọng khác hoặc kiểm tra thiết bị âm thanh.',
+        piperUnavailable:
+          'Không mở được giọng Piper tiếng Việt. Hãy cài lại Folio để khôi phục các tệp giọng ngoại tuyến.',
       },
     },
   },

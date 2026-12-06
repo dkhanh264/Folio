@@ -92,6 +92,7 @@ const codes: ReadonlySet<string> = new Set<ErrorCode>([
   'invalidAnnotation',
   'speechUnavailable',
   'speechFailed',
+  'piperUnavailable',
 ])
 
 export function errorKey(error: unknown) {

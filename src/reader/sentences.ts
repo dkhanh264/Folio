@@ -75,7 +75,7 @@ function collect(
   const sentences: ReaderSentence[] = []
   for (const entry of ranges(doc, textWalker, language, filterFor(doc))) {
     const text = cleanSpeechText(entry.text)
-    if (!text) continue
+    if (!/[\p{L}\p{N}]/u.test(text)) continue
     sentences.push({
       id: view.getCFI(index, entry.range),
       text,

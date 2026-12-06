@@ -1,8 +1,13 @@
-use super::{failed, unavailable};
+use super::{failed, neural, unavailable};
 use crate::model::*;
 use std::{
-    collections::VecDeque,
-    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    collections::{HashMap, VecDeque, hash_map::Entry},
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    },
     time::{Duration, Instant},
 };
 use tauri::ipc::Channel;
@@ -16,6 +21,7 @@ use windows::{
         },
         SpeechSynthesis::{SpeechSynthesizer, VoiceInformation},
     },
+    Storage::Streams::{DataWriter, InMemoryRandomAccessStream},
     Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize},
     core::{HSTRING, IInspectable, Interface, Result as WinResult},
 };
@@ -40,6 +46,7 @@ fn describe(voice: &VoiceInformation) -> WinResult<SpeechVoice> {
         id: voice.Id()?.to_string(),
         name: voice.DisplayName()?.to_string(),
         language: voice.Language()?.to_string(),
+        engine: VoiceEngine::System,
     })
 }
 
@@ -53,16 +60,23 @@ fn installed_voices() -> WinResult<Vec<(SpeechVoice, VoiceInformation)>> {
         .collect()
 }
 
-pub fn voices() -> LibraryResult<Vec<SpeechVoice>> {
-    let _runtime = WinRt::initialize().map_err(failed)?;
-    Ok(installed_voices()
-        .map_err(failed)?
-        .into_iter()
-        .map(|(voice, _)| voice)
-        .collect())
+pub fn voices(has_piper: bool) -> LibraryResult<Vec<SpeechVoice>> {
+    let system = WinRt::initialize().and_then(|_runtime| installed_voices());
+    let mut voices = match system {
+        Ok(voices) => voices.into_iter().map(|(voice, _)| voice).collect(),
+        Err(_) if has_piper => Vec::new(),
+        Err(error) => return Err(failed(error)),
+    };
+    if has_piper {
+        voices.insert(0, neural::voice());
+    }
+    Ok(voices)
 }
 
-pub struct SpeechEngine(Option<Sender<Message>>);
+pub struct SpeechEngine {
+    sender: Option<Sender<Message>>,
+    piper: bool,
+}
 
 enum Message {
     Start(String, SpeechBatch, SpeechOptions, Channel<SpeechEvent>),
@@ -71,20 +85,32 @@ enum Message {
     Playing(u64),
     Word(u64, i32, i32),
     Finished(u64, bool),
+    Piper(String, String, Result<neural::Wave, String>),
 }
 
 impl SpeechEngine {
-    pub fn new() -> Self {
+    pub fn new(resource_directory: Option<PathBuf>) -> Self {
+        let piper = resource_directory
+            .and_then(neural::Pack::find)
+            .and_then(neural::start);
+        let has_piper = piper.is_some();
         let (sender, receiver) = mpsc::channel();
         let callbacks = sender.clone();
         let thread = std::thread::Builder::new()
             .name("folio-system-speech".into())
-            .spawn(move || run(receiver, callbacks));
-        Self(thread.ok().map(|_| sender))
+            .spawn(move || run(receiver, callbacks, piper));
+        Self {
+            sender: thread.ok().map(|_| sender),
+            piper: has_piper,
+        }
+    }
+
+    pub fn has_piper(&self) -> bool {
+        self.piper
     }
 
     fn send(&self, message: Message) -> LibraryResult<()> {
-        self.0
+        self.sender
             .as_ref()
             .ok_or_else(unavailable)?
             .send(message)
@@ -158,6 +184,8 @@ struct Session {
     paused: bool,
     requested: bool,
     deadline: Option<Instant>,
+    cancelled: Arc<AtomicBool>,
+    prepared: HashMap<String, Option<Result<neural::Wave, String>>>,
 }
 
 impl Session {
@@ -180,6 +208,8 @@ impl Session {
             paused: false,
             requested: false,
             deadline,
+            cancelled: Arc::new(AtomicBool::new(false)),
+            prepared: HashMap::new(),
         }
     }
 
@@ -188,8 +218,56 @@ impl Session {
     }
 }
 
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+}
+
 fn language_base(tag: &str) -> &str {
     tag.split(['-', '_']).next().unwrap_or(tag)
+}
+
+fn use_piper(sentence: &SpokenSentence, options: &SpeechOptions, installed: bool) -> bool {
+    if let Some(chosen) = options.voice_id.as_deref() {
+        return chosen == neural::VOICE_ID;
+    }
+    let language = language_base(&sentence.language);
+    installed
+        && (language.eq_ignore_ascii_case("vi")
+            || (language.is_empty() || language.eq_ignore_ascii_case("und"))
+                && sentence
+                    .text
+                    .chars()
+                    .flat_map(char::to_lowercase)
+                    .any(|letter| "ăđơưạảấầẩẫậếềểễệốồổỗộớờởỡợứừửữự".contains(letter)))
+}
+
+fn prepare_piper(session: &mut Session, worker: &Sender<neural::Job>, sender: &Sender<Message>) {
+    for sentence in session.queue.iter().take(3) {
+        if !use_piper(sentence, &session.options, true) {
+            continue;
+        }
+        let Entry::Vacant(entry) = session.prepared.entry(sentence.id.clone()) else {
+            continue;
+        };
+        let output = sender.clone();
+        let id = sentence.id.clone();
+        let run = session.id.clone();
+        let request = neural::Job {
+            text: sentence.text.clone(),
+            rate: session.options.rate,
+            cancelled: Arc::clone(&session.cancelled),
+            respond: Box::new(move |result| {
+                let _ = output.send(Message::Piper(run, id, result));
+            }),
+        };
+        if worker.send(request).is_ok() {
+            entry.insert(None);
+        } else {
+            entry.insert(Some(Err("Piper worker stopped".to_owned())));
+        }
+    }
 }
 
 fn matching_voice<'a>(
@@ -258,13 +336,13 @@ impl Player {
         })
     }
 
-    fn play(
+    fn synthesize(
         &self,
-        sentence: SpokenSentence,
+        sentence: &SpokenSentence,
         options: &SpeechOptions,
         serial: u64,
         sender: &Sender<Message>,
-    ) -> WinResult<ActiveSentence> {
+    ) -> WinResult<(SpeechVoice, MediaPlaybackItem)> {
         let (voice, information) = matching_voice(
             &self.voices,
             &sentence.language,
@@ -277,7 +355,7 @@ impl Player {
         let _ = settings.SetIncludeWordBoundaryMetadata(true);
         let stream = self
             .synthesizer
-            .SynthesizeTextToStreamAsync(&HSTRING::from(sentence.text))?
+            .SynthesizeTextToStreamAsync(&HSTRING::from(&sentence.text))?
             .join()?;
         let source = MediaSource::CreateFromStream(&stream, &stream.ContentType()?)?;
         let item = MediaPlaybackItem::Create(&source)?;
@@ -292,45 +370,111 @@ impl Player {
             Ok(())
         }))?;
         let _ = subscribe_words(&item, serial, sender);
-        let player = MediaPlayer::new()?;
-        let playing = sender.clone();
-        player
-            .PlaybackSession()?
-            .PlaybackStateChanged(
-                &TypedEventHandler::<MediaPlaybackSession, IInspectable>::new(move |session, _| {
-                    if session
-                        .as_ref()
-                        .and_then(|session| session.PlaybackState().ok())
-                        == Some(MediaPlaybackState::Playing)
-                    {
-                        let _ = playing.send(Message::Playing(serial));
-                    }
-                    Ok(())
-                }),
-            )?;
-        let ended = sender.clone();
-        player.MediaEnded(&TypedEventHandler::new(move |_, _| {
-            let _ = ended.send(Message::Finished(serial, true));
-            Ok(())
-        }))?;
-        let failed = sender.clone();
-        player.MediaFailed(&TypedEventHandler::new(move |_, _| {
-            let _ = failed.send(Message::Finished(serial, false));
-            Ok(())
-        }))?;
-        player.SetSource(&item)?;
-        player.Play()?;
-        Ok(ActiveSentence {
-            serial,
-            id: sentence.id,
-            voice: voice.clone(),
-            player,
-            announced: false,
-        })
+        Ok((voice.clone(), item))
     }
 }
 
-fn run(receiver: Receiver<Message>, sender: Sender<Message>) {
+fn piper_item(wave: &[u8]) -> WinResult<MediaPlaybackItem> {
+    let stream = InMemoryRandomAccessStream::new()?;
+    let writer = DataWriter::CreateDataWriter(&stream)?;
+    writer.WriteBytes(wave)?;
+    writer.StoreAsync()?.join()?;
+    writer.DetachStream()?;
+    stream.Seek(0)?;
+    let source = MediaSource::CreateFromStream(&stream, &HSTRING::from("audio/wav"))?;
+    MediaPlaybackItem::Create(&source)
+}
+
+fn play_item(
+    id: String,
+    voice: SpeechVoice,
+    item: MediaPlaybackItem,
+    serial: u64,
+    sender: &Sender<Message>,
+) -> WinResult<ActiveSentence> {
+    let player = MediaPlayer::new()?;
+    let playing = sender.clone();
+    player
+        .PlaybackSession()?
+        .PlaybackStateChanged(
+            &TypedEventHandler::<MediaPlaybackSession, IInspectable>::new(move |session, _| {
+                if session
+                    .as_ref()
+                    .and_then(|session| session.PlaybackState().ok())
+                    == Some(MediaPlaybackState::Playing)
+                {
+                    let _ = playing.send(Message::Playing(serial));
+                }
+                Ok(())
+            }),
+        )?;
+    let ended = sender.clone();
+    player.MediaEnded(&TypedEventHandler::new(move |_, _| {
+        let _ = ended.send(Message::Finished(serial, true));
+        Ok(())
+    }))?;
+    let failed = sender.clone();
+    player.MediaFailed(&TypedEventHandler::new(move |_, _| {
+        let _ = failed.send(Message::Finished(serial, false));
+        Ok(())
+    }))?;
+    player.SetSource(&item)?;
+    player.Play()?;
+    Ok(ActiveSentence {
+        serial,
+        id,
+        voice,
+        player,
+        announced: false,
+    })
+}
+
+fn piper_error(detail: impl ToString) -> LibraryError {
+    LibraryError::new(ErrorCode::PiperUnavailable, detail.to_string())
+}
+
+fn start_sentence(
+    current: &mut Session,
+    player: Option<&Player>,
+    has_piper: bool,
+    serial: u64,
+    sender: &Sender<Message>,
+) -> LibraryResult<Option<ActiveSentence>> {
+    let Some(sentence) = current.queue.front() else {
+        return Ok(None);
+    };
+    let (voice, item) = if use_piper(sentence, &current.options, has_piper) {
+        if !has_piper {
+            return Err(piper_error("Vietnamese Piper voice pack is missing"));
+        }
+        if !current
+            .prepared
+            .get(&sentence.id)
+            .is_some_and(Option::is_some)
+        {
+            return Ok(None);
+        }
+        let wave = current
+            .prepared
+            .remove(&sentence.id)
+            .flatten()
+            .ok_or_else(|| piper_error("Piper waveform is missing"))?
+            .map_err(piper_error)?;
+        (neural::voice(), piper_item(&wave).map_err(piper_error)?)
+    } else {
+        player
+            .ok_or_else(unavailable)?
+            .synthesize(sentence, &current.options, serial, sender)
+            .map_err(failed)?
+    };
+    let id = sentence.id.clone();
+    current.queue.pop_front();
+    play_item(id, voice, item, serial, sender)
+        .map(Some)
+        .map_err(failed)
+}
+
+fn run(receiver: Receiver<Message>, sender: Sender<Message>, piper: Option<Sender<neural::Job>>) {
     let runtime = WinRt::initialize();
     let player = runtime.as_ref().ok().and_then(|_| Player::new().ok());
     let mut session: Option<Session> = None;
@@ -356,7 +500,7 @@ fn run(receiver: Receiver<Message>, sender: Sender<Message>) {
         };
         if let Message::Start(id, batch, options, events) = message {
             session = None;
-            if player.is_none() {
+            if runtime.is_err() || player.is_none() && piper.is_none() {
                 let _ = events.send(SpeechEvent::Error {
                     code: ErrorCode::SpeechUnavailable,
                 });
@@ -369,6 +513,12 @@ fn run(receiver: Receiver<Message>, sender: Sender<Message>) {
                     current.queue.extend(batch.sentences);
                     current.complete = batch.complete;
                     current.requested = false;
+                    Ok(())
+                }
+                Message::Piper(run, id, result) if run == current.id => {
+                    if let Some(slot) = current.prepared.get_mut(&id) {
+                        *slot = Some(result);
+                    }
                     Ok(())
                 }
                 Message::Control(id, SpeechControl::Stop) if id == current.id => {
@@ -450,25 +600,35 @@ fn run(receiver: Receiver<Message>, sender: Sender<Message>) {
             }
         }
 
-        let (Some(current), Some(player)) = (session.as_mut(), player.as_ref()) else {
+        let Some(current) = session.as_mut() else {
             continue;
         };
         if current.queue.len() <= 12 && !current.complete && !current.requested {
             current.requested = true;
             current.notify(SpeechEvent::QueueLow);
         }
+        if let Some(worker) = &piper {
+            prepare_piper(current, worker, &sender);
+        }
         if current.paused || current.active.is_some() {
             continue;
         }
-        if let Some(sentence) = current.queue.pop_front() {
-            serial += 1;
-            match player.play(sentence, &current.options, serial, &sender) {
-                Ok(active) => current.active = Some(active),
+        if !current.queue.is_empty() {
+            match start_sentence(
+                current,
+                player.as_ref(),
+                piper.is_some(),
+                serial + 1,
+                &sender,
+            ) {
+                Ok(Some(active)) => {
+                    serial += 1;
+                    current.active = Some(active);
+                }
+                Ok(None) => {}
                 Err(error) => {
-                    eprintln!("Folio system speech: {error}");
-                    current.notify(SpeechEvent::Error {
-                        code: ErrorCode::SpeechFailed,
-                    });
+                    eprintln!("Folio speech: {error}");
+                    current.notify(SpeechEvent::Error { code: error.code });
                     session = None;
                 }
             }

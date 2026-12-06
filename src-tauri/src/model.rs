@@ -19,6 +19,7 @@ pub enum ErrorCode {
     InvalidAnnotation,
     SpeechUnavailable,
     SpeechFailed,
+    PiperUnavailable,
 }
 
 #[derive(Debug, Serialize, thiserror::Error)]
@@ -311,10 +312,19 @@ pub struct Annotation {
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
+pub enum VoiceEngine {
+    System,
+    Piper,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
 pub struct SpeechVoice {
     pub id: String,
     pub name: String,
     pub language: String,
+    pub engine: VoiceEngine,
 }
 
 #[derive(Debug, Deserialize)]
@@ -394,6 +404,7 @@ fn ipc_bindings_match_rust() {
         HighlightStyle::decl(&config),
         AnnotationDraft::decl(&config),
         Annotation::decl(&config),
+        VoiceEngine::decl(&config),
         SpeechVoice::decl(&config),
         SpokenSentence::decl(&config),
         SpeechBatch::decl(&config),

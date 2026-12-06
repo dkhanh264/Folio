@@ -272,9 +272,7 @@ fn receive_files(app: &AppHandle, paths: impl IntoIterator<Item = PathBuf>) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default()
-        .manage(OpenFiles::default())
-        .manage(speech::SpeechEngine::new());
+    let builder = tauri::Builder::default().manage(OpenFiles::default());
     #[cfg(any(windows, target_os = "linux"))]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
         receive_files(
@@ -289,6 +287,7 @@ pub fn run() {
     let app = builder
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            app.manage(speech::SpeechEngine::new(app.path().resource_dir().ok()));
             let library = app
                 .path()
                 .app_data_dir()
