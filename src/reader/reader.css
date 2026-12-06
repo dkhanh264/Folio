@@ -35,6 +35,26 @@
 .reader-tools .button[aria-expanded='true'] {
   border-color: var(--accent);
 }
+.reader-tools .reader-bookmark {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  min-width: 2.65rem;
+}
+.reader-bookmark svg {
+  width: 1.12rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linejoin: round;
+}
+.reader-bookmark[aria-pressed='true'] {
+  color: var(--accent);
+  border-color: currentColor;
+}
+.reader-bookmark[aria-pressed='true'] svg {
+  fill: currentColor;
+}
 .reader-body {
   grid-row: 3;
   min-height: 0;
@@ -184,6 +204,112 @@
   background: var(--accent);
 }
 
+.reader-selection,
+.reader-annotation-feedback {
+  position: absolute;
+  z-index: 2;
+  left: 50%;
+  width: max-content;
+  max-width: calc(100% - 1rem);
+  transform: translateX(-50%);
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  box-shadow: 0 0.35rem 1.4rem #0003;
+}
+.reader-selection {
+  bottom: 1rem;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.4rem;
+  font-size: 0.86rem;
+}
+.reader-selection .reader-mark-style {
+  display: grid;
+  min-width: 2.25rem;
+  padding-inline: 0.3rem;
+  place-items: center;
+}
+.reader-mark-style > span,
+.reader-annotation-entry strong > span {
+  display: inline-block;
+  width: 0.9rem;
+  height: 0.9rem;
+  border: 1px solid #0003;
+  border-radius: 50%;
+}
+.reader-annotation-feedback {
+  top: 0.8rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.7rem;
+  padding: 0.6rem 0.85rem;
+}
+.reader-annotations {
+  display: grid;
+  gap: 0.55rem;
+}
+.reader-annotations li {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+}
+.reader-annotation-entry {
+  display: grid;
+  gap: 0.35rem;
+  width: 100%;
+  padding: 0.7rem;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.reader-annotation-entry:hover {
+  background: var(--rail);
+}
+.reader-annotation-entry strong {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.8rem;
+}
+.reader-annotation-entry q,
+.reader-note-form q {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+.reader-annotation-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  padding: 0 0.7rem 0.5rem;
+  font-size: 0.8rem;
+}
+.reader-note-text {
+  white-space: pre-wrap;
+}
+.reader-note-form {
+  display: grid;
+  gap: 0.65rem;
+}
+.reader-note-form textarea {
+  max-height: 45vh;
+  min-height: 4rem;
+  width: 100%;
+  resize: vertical;
+  padding: 0.6rem;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+}
+
 .reader-footer {
   grid-row: 4;
   display: flex;
@@ -243,6 +369,7 @@
   }
   .reader-tools {
     width: 100%;
+    flex-wrap: wrap;
   }
   .reader-tools .button {
     flex: 1;

@@ -49,7 +49,7 @@ fn ensure_changed(rows: usize) -> LibraryResult<()> {
     Ok(())
 }
 
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -70,6 +70,7 @@ impl Library {
         let migrations = [
             include_str!("../migrations/001_library.sql"),
             include_str!("../migrations/002_reader.sql"),
+            include_str!("../migrations/003_annotations.sql"),
         ];
         if version > migrations.len() {
             return Err(storage(format!(

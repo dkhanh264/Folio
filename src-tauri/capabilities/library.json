@@ -20,6 +20,9 @@
     "allow-save-reading-position",
     "allow-reader-settings",
     "allow-save-reader-settings",
+    "allow-list-annotations",
+    "allow-save-annotation",
+    "allow-delete-annotation",
     "core:window:allow-destroy"
   ]
 }

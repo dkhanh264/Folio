@@ -1,10 +1,9 @@
-use crate::{library::Library, model::*};
-use rusqlite::{OptionalExtension, params};
-use std::{
-    fs::File,
-    io::Read,
-    time::{SystemTime, UNIX_EPOCH},
+use crate::{
+    library::{Library, now},
+    model::*,
 };
+use rusqlite::{OptionalExtension, params};
+use std::{fs::File, io::Read};
 use zip::ZipArchive;
 
 const MAX_ENTRY_SIZE: u64 = 64 * 1024 * 1024;
@@ -91,10 +90,7 @@ impl Library {
             ));
         }
         let fraction = position.fraction.clamp(0.0, 1.0);
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as i64;
+        let now = now();
         let mut db = self.connection()?;
         let tx = db.transaction()?;
         if tx.execute("UPDATE items SET progress_pct = ?2, last_opened_at = ?3, status = CASE

@@ -10,13 +10,21 @@ import {
 import type { EPUB, TocItem } from '../../vendor/foliate-js/epub.js'
 import { errorKey, readerApi } from '../ipc'
 import type { ReaderSettings, ReadingPosition } from '../ipc.generated'
+import {
+  AnnotationList,
+  NoteEditor,
+  SelectionTools,
+  type NoteEditorDraft,
+} from './AnnotationControls'
+import { bookmarkOnPage, bookmarkPage, type BookmarkPage } from './annotations'
 import { applyAppearance, defaultSettings, palette } from './appearance'
 import { loadEpub } from './epubLoader'
 import { DebouncedWriter } from './persistence'
 import { ContentsList, ReaderSettingsPanel } from './ReaderControls'
+import { useReaderAnnotations } from './useReaderAnnotations'
 import './reader.css'
 
-type Panel = 'contents' | 'search' | 'appearance'
+type Panel = 'contents' | 'search' | 'annotations' | 'appearance'
 
 interface ReaderLocation {
   fraction: number
@@ -46,6 +54,7 @@ function keyAction(event: KeyboardEvent, view: View) {
     event.ctrlKey ||
     event.metaKey ||
     event.altKey ||
+    (event.shiftKey && event.key.startsWith('Arrow')) ||
     editable(event.target)
   )
     return
@@ -83,7 +92,16 @@ export function Reader({
   )
   const [isDark, setDark] = useState(darkMedia.matches)
   const [settings, setSettings] = useState(defaultSettings)
-  const [ready, setReady] = useState(false)
+  const [reader, setReader] = useState<View | null>(null)
+  const ready = reader !== null
+  const annotations = useReaderAnnotations(id, reader)
+  const {
+    observe: observeSelection,
+    clearSelection,
+    flush: flushAnnotations,
+  } = annotations
+  const [page, setPage] = useState<BookmarkPage | null>(null)
+  const [noteDraft, setNoteDraft] = useState<NoteEditorDraft | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [warning, setWarning] = useState(false)
   const [location, setLocation] = useState<ReaderLocation | null>(null)
@@ -116,8 +134,12 @@ export function Reader({
     [],
   )
   const flush = useCallback(async () => {
-    await Promise.all([positionWriter.flush(), settingsWriter.flush()])
-  }, [positionWriter, settingsWriter])
+    await Promise.all([
+      positionWriter.flush(),
+      settingsWriter.flush(),
+      flushAnnotations(),
+    ])
+  }, [flushAnnotations, positionWriter, settingsWriter])
 
   useEffect(() => {
     const update = () => setDark(darkMedia.matches)
@@ -143,6 +165,7 @@ export function Reader({
       const action = keyAction(event, view)
       if (action) {
         event.preventDefault()
+        clearSelection()
         void action().catch(() => setProblem('reader.failed'))
       }
     }
@@ -185,19 +208,22 @@ export function Reader({
                 ? Math.max(0, pages - page - 2)
                 : undefined,
           })
-          if (detail.cfi)
+          if (detail.cfi && view) {
             positionWriter.schedule({
               cfi: detail.cfi,
               fraction,
               finished: fraction >= 0.999 && view?.renderer?.atEnd === true,
             })
+            setPage(bookmarkPage(view, detail))
+          }
         },
         { signal },
       )
       view.addEventListener(
         'load',
         (event) => {
-          const { doc } = (event as CustomEvent<SectionLoad>).detail
+          const { doc, index } = (event as CustomEvent<SectionLoad>).detail
+          if (view) observeSelection(doc, index, view, signal)
           if (!doc.documentElement.lang && descriptor.language)
             doc.documentElement.lang = descriptor.language
           doc.addEventListener('keydown', changePage, { signal })
@@ -280,7 +306,7 @@ export function Reader({
           .slice(1, -1)
           .filter((value) => value > 0 && value < 1),
       )
-      setReady(true)
+      setReader(view)
     }
 
     const opening = open().catch((error: unknown) => {
@@ -297,7 +323,7 @@ export function Reader({
         book?.destroy()
       })
     }
-  }, [darkMedia, id, positionWriter])
+  }, [clearSelection, darkMedia, id, observeSelection, positionWriter])
 
   useEffect(() => {
     let disposed = false
@@ -348,6 +374,7 @@ export function Reader({
   }
 
   function navigate(navigation: (view: View) => Promise<unknown>) {
+    clearSelection()
     if (viewRef.current)
       void navigation(viewRef.current).catch(() => setProblem('reader.failed'))
   }
@@ -400,6 +427,14 @@ export function Reader({
   const progress = seek ?? location?.fraction ?? 0
   const colors = palette(settings.theme, isDark)
   const markerInterval = Math.max(1, Math.ceil(markers.length / 120))
+  const bookmark = bookmarkOnPage(annotations.items, page)
+  const selection =
+    annotations.selection?.index === location?.section.current
+      ? annotations.selection
+      : null
+  const bookmarkLabel = t(
+    bookmark ? 'reader.removeBookmark' : 'reader.addBookmark',
+  )
   return (
     <main
       className="reader-shell"
@@ -417,19 +452,46 @@ export function Reader({
             {t('reader.back')}
           </button>
           <h1>{title}</h1>
-          <nav className="reader-tools" aria-label={t('reader.appearance')}>
-            {(['contents', 'search', 'appearance'] as const).map((name) => (
-              <button
-                type="button"
-                className="button"
-                key={name}
-                disabled={!ready}
-                aria-expanded={panel === name}
-                onClick={() => setPanel(panel === name ? null : name)}
-              >
-                {t(`reader.${name}`)}
-              </button>
-            ))}
+          <nav className="reader-tools" aria-label={t('reader.controls')}>
+            {(['contents', 'search', 'annotations', 'appearance'] as const).map(
+              (name) => (
+                <button
+                  type="button"
+                  className="button"
+                  key={name}
+                  disabled={!ready}
+                  aria-expanded={panel === name}
+                  onClick={() => setPanel(panel === name ? null : name)}
+                >
+                  {t(`reader.${name}`)}
+                </button>
+              ),
+            )}
+            <button
+              type="button"
+              className="button reader-bookmark"
+              disabled={
+                !ready || !page || !annotations.loaded || annotations.busy
+              }
+              aria-pressed={Boolean(bookmark)}
+              aria-label={bookmarkLabel}
+              title={bookmarkLabel}
+              onClick={() => {
+                if (bookmark) void annotations.remove(bookmark.id)
+                else if (page)
+                  void annotations.save({
+                    kind: 'bookmark',
+                    cfi: page.cfi,
+                    text: page.text,
+                    note: null,
+                    color: null,
+                  })
+              }}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M6 4h12v16l-6-4-6 4z" />
+              </svg>
+            </button>
           </nav>
         </header>
       ) : (
@@ -492,6 +554,23 @@ export function Reader({
                 }}
               />
             )}
+            {panel === 'annotations' &&
+              (annotations.loaded ? (
+                <AnnotationList
+                  items={annotations.items}
+                  busy={annotations.busy}
+                  jump={openTarget}
+                  edit={({ cfi, text, note }) => {
+                    annotations.dismissFeedback()
+                    setNoteDraft({ cfi, text, note })
+                  }}
+                  remove={(id) => void annotations.remove(id)}
+                />
+              ) : (
+                <p className="muted" role="status">
+                  {t(annotations.feedback ?? 'reader.annotationsLoading')}
+                </p>
+              ))}
             {panel === 'search' && (
               <>
                 <form
@@ -546,6 +625,52 @@ export function Reader({
         )}
         <div className="reader-stage">
           <div className="reader-page" ref={target} />
+          {annotations.feedback && !noteDraft && (
+            <div className="reader-annotation-feedback" role="alert">
+              {t(annotations.feedback)}
+              {annotations.feedback === 'reader.annotationsLoadFailed' ? (
+                <button
+                  className="text-button"
+                  type="button"
+                  onClick={annotations.retry}
+                >
+                  {t('retry')}
+                </button>
+              ) : (
+                <button
+                  className="text-button"
+                  type="button"
+                  onClick={annotations.dismissFeedback}
+                >
+                  {t('close')}
+                </button>
+              )}
+            </div>
+          )}
+          {selection && !noteDraft && (
+            <SelectionTools
+              disabled={annotations.busy || !annotations.loaded}
+              highlight={(color) => {
+                const { cfi, text } = selection
+                void annotations
+                  .save({ kind: 'highlight', cfi, text, color, note: null })
+                  .then((saved) => {
+                    if (saved) clearSelection()
+                  })
+              }}
+              note={() => {
+                const { cfi, text } = selection
+                const existing = annotations.items.find(
+                  (item) => item.kind === 'note' && item.cfi === cfi,
+                )
+                annotations.dismissFeedback()
+                setNoteDraft({ cfi, text, note: existing?.note ?? null })
+                clearSelection()
+              }}
+              copy={() => void annotations.copy(selection.text)}
+              dismiss={clearSelection}
+            />
+          )}
           {problem && (
             <p className="reader-message" role="alert">
               {t(problem)}
@@ -558,6 +683,25 @@ export function Reader({
           )}
         </div>
       </div>
+      {noteDraft && (
+        <NoteEditor
+          draft={noteDraft}
+          busy={annotations.busy}
+          feedback={annotations.feedback}
+          close={() => {
+            annotations.dismissFeedback()
+            setNoteDraft(null)
+          }}
+          save={(note) => {
+            const { cfi, text } = noteDraft
+            void annotations
+              .save({ kind: 'note', cfi, text, note, color: null })
+              .then((saved) => {
+                if (saved) setNoteDraft(null)
+              })
+          }}
+        />
+      )}
 
       {chrome && ready && (
         <footer className="reader-footer">

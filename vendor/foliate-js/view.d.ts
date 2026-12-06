@@ -18,6 +18,23 @@ export interface SectionLoad {
   index: number
 }
 
+export interface ViewAnnotation {
+  id?: string
+  value: string
+}
+
+export type DrawOptions = { color: string; writingMode?: string | undefined }
+export type DrawAnnotation = (
+  rects: DOMRectList,
+  options: DrawOptions,
+) => SVGElement
+
+export interface DrawAnnotationEvent {
+  annotation: ViewAnnotation
+  doc: Document
+  draw: (draw: DrawAnnotation, options: DrawOptions) => void
+}
+
 interface Renderer extends HTMLElement {
   setStyles?(styles: string): void
   page?: number
@@ -44,6 +61,10 @@ export class View extends HTMLElement {
   next(): Promise<void>
   prev(): Promise<void>
   getSectionFractions(): number[]
+  getCFI(index: number, range?: Range): string
+  resolveCFI(cfi: string): { index: number; anchor: (doc: Document) => Range }
+  addAnnotation(annotation: ViewAnnotation): Promise<unknown>
+  deleteAnnotation(annotation: ViewAnnotation): Promise<unknown>
   search(options: {
     query: string
     matchCase?: boolean

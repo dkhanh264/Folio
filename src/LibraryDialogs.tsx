@@ -6,7 +6,7 @@ import type { Book, BookStatus, BookUpdate, Collection } from './ipc.generated'
 
 export const statuses: BookStatus[] = ['want', 'reading', 'finished']
 
-function Modal({
+export function Modal({
   title,
   busy,
   onClose,

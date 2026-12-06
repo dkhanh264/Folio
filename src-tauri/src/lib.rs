@@ -1,3 +1,4 @@
+mod annotations;
 mod epub;
 mod library;
 mod model;
@@ -221,6 +222,35 @@ async fn save_reader_settings(
     .await
 }
 
+#[tauri::command]
+async fn list_annotations(
+    state: State<'_, LibraryState>,
+    id: String,
+) -> LibraryResult<Vec<Annotation>> {
+    with_library(&state, move |library| library.list_annotations(&id)).await
+}
+
+#[tauri::command]
+async fn save_annotation(
+    state: State<'_, LibraryState>,
+    id: String,
+    draft: AnnotationDraft,
+) -> LibraryResult<Annotation> {
+    with_library(&state, move |library| library.save_annotation(&id, draft)).await
+}
+
+#[tauri::command]
+async fn delete_annotation(
+    state: State<'_, LibraryState>,
+    id: String,
+    annotation_id: String,
+) -> LibraryResult<()> {
+    with_library(&state, move |library| {
+        library.delete_annotation(&id, &annotation_id)
+    })
+    .await
+}
+
 fn receive_files(app: &AppHandle, paths: impl IntoIterator<Item = PathBuf>) {
     let paths: Vec<_> = paths
         .into_iter()
@@ -291,6 +321,9 @@ pub fn run() {
             save_reading_position,
             reader_settings,
             save_reader_settings,
+            list_annotations,
+            save_annotation,
+            delete_annotation,
         ])
         .build(tauri::generate_context!())
         .expect("Folio failed to start");

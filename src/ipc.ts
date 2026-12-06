@@ -1,5 +1,7 @@
 import { Channel, invoke } from '@tauri-apps/api/core'
 import type {
+  Annotation,
+  AnnotationDraft,
   BookUpdate,
   ErrorCode,
   ImportProgress,
@@ -41,6 +43,14 @@ export const readerApi = {
     invoke<void>('save_reader_settings', { settings }),
 }
 
+export const annotationApi = {
+  list: (id: string) => invoke<Annotation[]>('list_annotations', { id }),
+  save: (id: string, draft: AnnotationDraft) =>
+    invoke<Annotation>('save_annotation', { id, draft }),
+  remove: (id: string, annotationId: string) =>
+    invoke<void>('delete_annotation', { id, annotationId }),
+}
+
 const codes: ReadonlySet<string> = new Set<ErrorCode>([
   'invalidEpub',
   'protectedEpub',
@@ -54,6 +64,7 @@ const codes: ReadonlySet<string> = new Set<ErrorCode>([
   'duplicateCollection',
   'picker',
   'invalidPosition',
+  'invalidAnnotation',
 ])
 
 export function errorKey(error: unknown) {

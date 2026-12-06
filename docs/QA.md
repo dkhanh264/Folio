@@ -37,9 +37,14 @@
 - [x] Windows 11 24H2 x64. Trang đầu của bản minh họa _A Tale of Two Cities_ từ Project Gutenberg (7.922.995 byte) hiển thị sau 86 ms trong một lần đo.
 - [ ] Chưa chạy trình đọc M2 trên NixOS hay iPhone.
 
-## M3 — annotation
+## M3 — dấu đọc
 
-- [ ] Tạo highlight, ghi chú và bookmark, đổi cỡ chữ, khởi động lại và nhảy từ danh sách annotation.
+- [x] Windows 11 24H2 x64, hồ sơ thử riêng. Bôi chọn bằng chuột. Kiểm tra đủ năm màu, gạch chân, ghi chú trùng đoạn tô sáng, sửa và xóa dấu. Mở sách khác để xác nhận danh sách dấu theo từng cuốn.
+- [x] Windows. Tăng cỡ chữ lên 42, đóng cửa sổ thật rồi khởi động lại. Từng dấu trong danh sách mở đúng đoạn theo CFI và văn bản hiển thị. Vị trí đọc và cỡ chữ cũng được khôi phục.
+- [x] Windows. Kiểm tra nhảy tới đoạn tô sáng và đánh dấu trang trong chế độ cuộn ở cỡ chữ 12.
+- [x] Test Rust nâng cơ sở dữ liệu M2 lên M3, giữ tiến độ đọc, lưu và sửa dấu trên cùng CFI, mở lại cơ sở dữ liệu, xóa dấu theo sách và dọn dấu khi xóa sách.
+- [x] Windows. Cài Folio 0.4.0 từ bộ cài NSIS và mở bản đã cài. Thư viện nâng lên lược đồ 3, giữ đủ hai sách và hai vị trí đọc.
+- [ ] NixOS và iPhone. Chọn văn bản bằng con trỏ hoặc bằng thao tác chạm, tô sáng, lưu ghi chú và đánh dấu trang. Tăng cỡ chữ rồi mở lại sách để thử nhảy từ **Dấu đọc**. Thử **Sao chép** bằng cách dán đoạn đã chọn vào một ứng dụng khác.
 
 ## M4–M6 — đọc to và offline
 

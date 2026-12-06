@@ -78,6 +78,128 @@ fn upgrades_m1_library_and_restores_cfi_and_preferences() {
     assert_eq!(snapshot.books[0].collection_ids, ["collection"]);
 }
 
+#[test]
+fn migrates_m2_and_keeps_each_annotation_at_its_cfi_after_reopen() {
+    let temp = tempdir().unwrap();
+    let root = temp.path().to_path_buf();
+    let old = rusqlite::Connection::open(root.join("library.sqlite3")).unwrap();
+    old.execute_batch(include_str!("../migrations/001_library.sql"))
+        .unwrap();
+    old.execute_batch(include_str!("../migrations/002_reader.sql"))
+        .unwrap();
+    old.pragma_update(None, "user_version", 2).unwrap();
+    let point = "epubcfi(/6/2[chapter]!/4/2/1:7)";
+    let range = "epubcfi(/6/2[chapter]!/4/2,/1:7,/1:24)";
+    old.execute_batch(
+        "INSERT INTO items (id,title,title_norm,author,author_norm,language,sha256,added_at)
+         VALUES ('a','A','a','','','vi','first-hash',1),
+                ('b','B','b','','','vi','second-hash',2);",
+    )
+    .unwrap();
+    old.execute("INSERT INTO progress VALUES ('a',?1,1)", [point])
+        .unwrap();
+    drop(old);
+
+    let library = Library::open(root.clone()).unwrap();
+    let draft = |kind, cfi: &str, note: Option<&str>, color| AnnotationDraft {
+        kind,
+        cfi: cfi.to_string(),
+        text: "Gió đầu mùa".into(),
+        note: note.map(str::to_string),
+        color,
+    };
+    let highlight = library
+        .save_annotation(
+            "a",
+            draft(
+                AnnotationKind::Highlight,
+                range,
+                None,
+                Some(HighlightStyle::Purple),
+            ),
+        )
+        .unwrap();
+    let updated = library
+        .save_annotation(
+            "a",
+            draft(
+                AnnotationKind::Highlight,
+                range,
+                None,
+                Some(HighlightStyle::Underline),
+            ),
+        )
+        .unwrap();
+    assert_eq!(updated.id, highlight.id);
+    assert_eq!(updated.created_at, highlight.created_at);
+    let note = library
+        .save_annotation(
+            "a",
+            draft(AnnotationKind::Note, range, Some("Đọc lại"), None),
+        )
+        .unwrap();
+    let edited = library
+        .save_annotation(
+            "a",
+            draft(
+                AnnotationKind::Note,
+                range,
+                Some("  Đọc lại đoạn này  "),
+                None,
+            ),
+        )
+        .unwrap();
+    assert_eq!(edited.id, note.id);
+    let bookmark = library
+        .save_annotation("a", draft(AnnotationKind::Bookmark, point, None, None))
+        .unwrap();
+    let other_book = library
+        .save_annotation("b", draft(AnnotationKind::Bookmark, point, None, None))
+        .unwrap();
+    assert_eq!(
+        library.delete_annotation("b", &note.id).unwrap_err().code,
+        ErrorCode::NotFound
+    );
+    assert_eq!(
+        library
+            .save_annotation("a", draft(AnnotationKind::Note, range, Some("  "), None))
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidAnnotation
+    );
+    assert_eq!(
+        library
+            .save_annotation("absent", draft(AnnotationKind::Bookmark, point, None, None))
+            .unwrap_err()
+            .code,
+        ErrorCode::NotFound
+    );
+    drop(library);
+
+    let library = Library::open(root).unwrap();
+    let items = library.list_annotations("a").unwrap();
+    assert_eq!(items.len(), 3);
+    let saved = |id: &str| &items.iter().find(|item| item.id == id).unwrap().annotation;
+    assert_eq!(saved(&highlight.id).cfi, range);
+    assert_eq!(saved(&highlight.id).color, Some(HighlightStyle::Underline));
+    assert_eq!(saved(&note.id).cfi, range);
+    assert_eq!(saved(&note.id).note.as_deref(), Some("Đọc lại đoạn này"));
+    assert_eq!(saved(&bookmark.id).cfi, point);
+    let position: String = library
+        .connection()
+        .unwrap()
+        .query_row("SELECT cfi FROM progress WHERE item_id = 'a'", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(position, point);
+    library.delete_annotation("a", &note.id).unwrap();
+    assert_eq!(library.list_annotations("a").unwrap().len(), 2);
+    library.delete("a").unwrap();
+    assert!(library.list_annotations("a").unwrap().is_empty());
+    assert_eq!(library.list_annotations("b").unwrap()[0].id, other_book.id);
+}
+
 fn book_archive(title: &str, protected: bool, legacy: bool) -> Vec<u8> {
     let directory = r#"<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OPS/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#;
     let legacy_tag = if legacy {

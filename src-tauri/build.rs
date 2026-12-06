@@ -15,6 +15,9 @@ fn main() {
         "save_reading_position",
         "reader_settings",
         "save_reader_settings",
+        "list_annotations",
+        "save_annotation",
+        "delete_annotation",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("Folio Tauri configuration is invalid");
