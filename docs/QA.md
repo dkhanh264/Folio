@@ -2,15 +2,16 @@
 
 ## M0 — nền móng
 
-| Kiểm tra                                    | Kết quả                                                                                             |
-| ------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| Windows, lint, Vitest và build frontend     | Đạt. Ba test cho lựa chọn ngôn ngữ hệ thống.                                                        |
-| Bundle frontend trong Chromium trên Windows | Đạt. Kiểm tra kích thước desktop và mobile, Việt/Anh, CSP production và không có request ngoài máy. |
-| Kiểm tra format Rust                        | Đạt. Cargo đã sinh lockfile.                                                                        |
-| Windows, build native                       | Bị chặn ở `link.exe` vì máy thiếu MSVC Build Tools.                                                 |
-| NixOS, `nix develop` và `nix build`         | Chưa kiểm chứng trên NixOS.                                                                         |
-| iPhone, cài IPA và mở app                   | Chưa kiểm chứng trên iPhone.                                                                        |
-| GitHub Actions, ba artifact                 | Workflow qua actionlint. Chưa chạy workflow vì kho Git cục bộ chưa có remote.                       |
+| Kiểm tra                                    | Kết quả                                                                                                   |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| Windows, lint, Vitest và build frontend     | Đạt. Ba test cho lựa chọn ngôn ngữ hệ thống.                                                              |
+| Bundle frontend trong Chromium trên Windows | Đạt. Kiểm tra kích thước desktop và mobile, Việt/Anh, CSP production và không có request ngoài máy.       |
+| Kiểm tra format Rust                        | Đạt. Cargo đã sinh lockfile.                                                                              |
+| Windows 11 24H2 x64, NSIS 0.1.0             | Đã build, cài cho tài khoản hiện tại, mở từ bản đã cài và xác minh màn hình thư viện. Máy đã có WebView2. |
+| Windows 11 24H2 x64, Clippy và Cargo test   | Clippy với `-D warnings` đạt. Cargo chạy thành công bộ chạy kiểm thử Rust của M0.                         |
+| NixOS, `nix develop` và `nix build`         | Chưa kiểm chứng trên NixOS.                                                                               |
+| iPhone, cài IPA và mở app                   | Chưa kiểm chứng trên iPhone.                                                                              |
+| GitHub Actions, ba artifact                 | Workflow qua actionlint. Chưa chạy workflow vì kho Git cục bộ chưa có remote.                             |
 
 - [ ] Windows 10/11. Lấy artifact NSIS, tắt mạng rồi cài và mở Folio. Thử máy sạch chưa có WebView2 để xác nhận bộ cài thực sự cài được ngoại tuyến.
 - [ ] NixOS. Chạy `nix develop`, `pnpm install --frozen-lockfile` và `pnpm tauri dev`. Chạy thêm `nix build` và `nix run` rồi xác nhận cửa sổ xuất hiện.
