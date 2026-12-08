@@ -47,11 +47,14 @@ def download(url, path, sha256, size=None):
         return path
     path.parent.mkdir(parents=True, exist_ok=True)
     draft = path.with_suffix(path.suffix + ".part")
+    # curl also applies its size limit to redirect responses. A small HF
+    # redirect can be larger than a voice config or metadata file.
+    transfer_limit = max(64 * 1024, size if size is not None else 128 * 1024 * 1024)
     command = [
         "curl", "--disable", "--fail", "--location", "--silent", "--show-error",
         "--retry", "3", "--max-time", "600", "--connect-timeout", "15",
         "--proto", "=https", "--proto-redir", "=https",
-        "--max-filesize", str(size or 128 * 1024 * 1024),
+        "--max-filesize", str(transfer_limit),
         "--output", str(draft), url,
     ]
     try:
