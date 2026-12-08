@@ -33,8 +33,14 @@ impl Runtime {
     }
 
     pub fn stage_voice(&self, _: &Path, archive: &Path, destination: &Path) -> LibraryResult<()> {
-        stage_voice(archive, destination)
-            .map_err(|error| LibraryError::new(ErrorCode::VoiceImportFailed, error.to_string()))
+        stage_voice(archive, destination).map_err(|error| {
+            let code = if error.is::<std::io::Error>() {
+                ErrorCode::VoiceImportFailed
+            } else {
+                ErrorCode::InvalidVoicePack
+            };
+            LibraryError::new(code, error.to_string())
+        })
     }
 }
 
