@@ -103,7 +103,7 @@ export function Reader({
   const [speech, setSpeech] = useState(idleNarration)
   const [voiceLibrary, setVoiceLibrary] = useState<VoiceLibrary>({
     voices: [],
-    vivosDownloadable: false,
+    zeroTtsDownloadable: false,
   })
   const [downloadBusy, setDownloadBusy] = useState(false)
   const [downloadError, setDownloadError] = useState<string | null>(null)
@@ -182,6 +182,11 @@ export function Reader({
       narrator.current = null
     }
   }, [positionWriter, reader])
+
+  useEffect(() => {
+    if (reader && voiceLibrary.voices.length)
+      narrator.current?.enablePreparation()
+  }, [reader, voiceLibrary.voices.length])
 
   useEffect(() => {
     const update = () => setDark(darkMedia.matches)
@@ -633,11 +638,18 @@ export function Reader({
                 library={voiceLibrary}
                 downloadBusy={downloadBusy}
                 downloadError={downloadError}
+                onVoiceImported={(voice) =>
+                  setVoiceLibrary((library) =>
+                    library.voices.some(({ id }) => id === voice.id)
+                      ? library
+                      : { ...library, voices: [...library.voices, voice] },
+                  )
+                }
                 download={() => {
                   setDownloadBusy(true)
                   setDownloadError(null)
                   void speechApi
-                    .downloadVivos()
+                    .downloadVoice()
                     .then(setVoiceLibrary)
                     .catch((error: unknown) =>
                       setDownloadError(errorKey(error)),
@@ -889,7 +901,6 @@ export function Reader({
         <NarrationPlayer
           state={speech}
           narrator={narrator.current}
-          automaticVoice={speechOptions.voiceId === null}
           openSettings={() =>
             setPanel(panel === 'narration' ? null : 'narration')
           }

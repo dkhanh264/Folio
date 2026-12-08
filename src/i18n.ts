@@ -73,13 +73,17 @@ const resources = {
         unexpected: 'Folio could not complete the operation. Try again.',
         invalidPosition: 'Folio could not save this position in the book.',
         invalidAnnotation: 'Folio could not save this mark.',
-        speechUnavailable: 'System voices are unavailable on this device.',
+        speechUnavailable: 'ZeroTTS reading is unavailable on this device.',
         speechFailed:
           'Folio could not play this voice. Try another voice or check your audio output.',
-        piperUnavailable:
-          'The Vietnamese Piper voice could not start. Reinstall Folio to restore its offline voice files.',
+        zeroTtsUnavailable:
+          'Folio could not play ZeroTTS. Reopen the book and check the voice pack under Reading voice.',
         voiceDownloadFailed:
-          'Folio could not download Piper VIVOS. Check your internet connection and try again.',
+          'Folio could not download the voice pack. Check your internet connection and try again.',
+        invalidVoicePack:
+          'This ZIP does not contain a voice compatible with Folio’s ZeroTTS model. Choose the original ZIP exported by ZeroWeight Audio.',
+        voiceImportFailed:
+          'Folio could not save the imported voice. Try again.',
       },
     },
   },
@@ -152,13 +156,16 @@ const resources = {
         invalidPosition: 'Folio không lưu được vị trí này trong sách.',
         invalidAnnotation: 'Folio không lưu được dấu này.',
         speechUnavailable:
-          'Thiết bị này chưa có giọng hệ thống dùng được với Folio.',
+          'Tính năng đọc bằng ZeroTTS chưa khả dụng trên thiết bị này.',
         speechFailed:
           'Folio không phát được giọng này. Hãy thử giọng khác hoặc kiểm tra thiết bị âm thanh.',
-        piperUnavailable:
-          'Không mở được giọng Piper tiếng Việt. Hãy cài lại Folio để khôi phục các tệp giọng ngoại tuyến.',
+        zeroTtsUnavailable:
+          'Folio không phát được ZeroTTS. Hãy mở lại sách và kiểm tra gói trong mục Giọng đọc.',
         voiceDownloadFailed:
-          'Folio không tải được Piper VIVOS. Hãy kiểm tra kết nối Internet và thử lại.',
+          'Folio không tải được gói giọng. Hãy kiểm tra kết nối Internet và thử lại.',
+        invalidVoicePack:
+          'Gói ZIP này không chứa giọng tương thích với ZeroTTS trong Folio. Hãy chọn tệp ZIP gốc xuất từ ZeroWeight Audio.',
+        voiceImportFailed: 'Folio không lưu được giọng đã nhập. Hãy thử lại.',
       },
     },
   },

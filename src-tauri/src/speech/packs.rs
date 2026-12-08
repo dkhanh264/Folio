@@ -1,146 +1,347 @@
+#[cfg(any(windows, target_os = "linux"))]
 use super::neural::matches_hash;
-use crate::model::{ErrorCode, LibraryError, LibraryResult};
+use super::{
+    neural::{ZERO_TTS, file_hash},
+    zero_tts,
+};
+use crate::model::{ErrorCode, LibraryError, LibraryResult, SpeechVoice};
+use serde::{Deserialize, Serialize};
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+#[cfg(any(windows, target_os = "linux"))]
+use std::process::{Command, Output};
 use std::{
     fs,
-    os::windows::process::CommandExt,
     path::{Path, PathBuf},
-    process::{Command, Output},
     sync::Mutex,
 };
+#[cfg(windows)]
 use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
-
-const ARCHIVE_FOLDER: &str = "vits-piper-vi_VN-vivos-x_low";
-const ARCHIVE_URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-vi_VN-vivos-x_low.tar.bz2";
-const ARCHIVE_SHA: &str = "bee4ce76bdf4cc82c17b451c40d6244c5e87d2e847703ab4986c3243c43f8a5d";
-pub const VIVOS_MODEL: &str = "vi_VN-vivos-x_low.onnx";
-
-const FILES: [(&str, &str); 3] = [
-    (
-        VIVOS_MODEL,
-        "97c45f3826104d8ef8597ead5b280e6469a5eababd9da352cfd499076a112f11",
-    ),
-    (
-        "tokens.txt",
-        "42d1a69ed2b91a51928a711aa228ed9f3dc021c6d359a3e9c4f37eb1d20f80bd",
-    ),
-    (
-        "MODEL_CARD",
-        "175c37c171f7f4a66ee2e37546775cb366bd1e00d027d10b18918b5cc1484c86",
-    ),
-];
 
 pub struct VoicePacks {
     root: PathBuf,
     install: Mutex<()>,
+    runtime: zero_tts::Runtime,
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+const ZERO_MANIFEST: &str = include_str!("../../zero-tts/model.json");
+const ZERO_INTEGRITY: &str = "folio-verified-model.json";
+const ZERO_QUANTIZED: [&str; 3] = [
+    "onnx/local_frame_decode.onnx",
+    "onnx/prefix_step.onnx",
+    "onnx/text_encoder.onnx",
+];
+
+#[derive(Deserialize, Serialize, Debug, PartialEq, Eq)]
+struct ModelFile {
+    path: String,
+    bytes: u64,
+    sha256: String,
+}
+
+#[derive(Deserialize, Serialize)]
+struct ModelManifest {
+    revision: String,
+    files: Vec<ModelFile>,
+}
+
+#[derive(Deserialize)]
+struct ImportedVoice {
+    name: String,
+    language: String,
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn zero_manifest() -> ModelManifest {
+    serde_json::from_str(ZERO_MANIFEST).expect("embedded ZeroTTS manifest")
 }
 
 impl VoicePacks {
-    pub fn new(data: PathBuf) -> Self {
+    pub fn new(data: PathBuf, runtime: zero_tts::Runtime) -> Self {
         Self {
             root: data.join("voices"),
             install: Mutex::new(()),
+            runtime,
         }
     }
 
-    pub fn vivos(&self) -> PathBuf {
-        self.root.join("piper-vivos-v1")
+    pub fn runtime(&self) -> &zero_tts::Runtime {
+        &self.runtime
     }
 
-    pub fn install_vivos(&self) -> LibraryResult<()> {
+    pub fn zero_tts(&self) -> PathBuf {
+        #[cfg(any(windows, target_os = "linux"))]
+        return self.root.join("zero-tts-int8-v1");
+        #[cfg(target_os = "ios")]
+        self.runtime.model_path().to_path_buf()
+    }
+
+    pub fn imported_root(&self) -> PathBuf {
+        self.root.join("zero-tts-imported")
+    }
+
+    pub fn imported_voice(&self, key: &str) -> Option<SpeechVoice> {
+        let hash = key.strip_prefix("custom-")?;
+        if hash.len() != 64
+            || !hash
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        {
+            return None;
+        }
+        let folder = self.imported_root().join(key);
+        if !folder.join("voice.npy").is_file() {
+            return None;
+        }
+        let meta = folder.join("meta.json");
+        if fs::metadata(&meta).ok()?.len() > 4096 {
+            return None;
+        }
+        let voice: ImportedVoice = serde_json::from_slice(&fs::read(meta).ok()?).ok()?;
+        Some(SpeechVoice {
+            id: format!("{ZERO_TTS}{key}"),
+            name: voice.name,
+            language: voice.language,
+        })
+    }
+
+    pub fn imported_voices(&self) -> Vec<SpeechVoice> {
+        let Ok(entries) = fs::read_dir(self.imported_root()) else {
+            return Vec::new();
+        };
+        let mut voices: Vec<_> = entries
+            .filter_map(Result::ok)
+            .filter_map(|entry| self.imported_voice(entry.file_name().to_str()?))
+            .collect();
+        voices.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+        voices
+    }
+
+    pub fn import_voice(&self, archive: &Path) -> LibraryResult<SpeechVoice> {
+        let _install = self.install.lock().map_err(import_error)?;
+        let model = self.zero_tts();
+        verify_zero_tts(&model)
+            .map_err(|detail| LibraryError::new(ErrorCode::ZeroTtsUnavailable, detail))?;
+        let root = self.imported_root();
+        fs::create_dir_all(&root).map_err(import_error)?;
+        let staging = tempfile::Builder::new()
+            .prefix(".import-")
+            .tempdir_in(&root)
+            .map_err(import_error)?;
+        let folder = staging.path().join("voice");
+        fs::create_dir(&folder).map_err(import_error)?;
+        self.runtime.stage_voice(&model, archive, &folder)?;
+        let hash = file_hash(&folder.join("voice.npy")).map_err(import_error)?;
+        let key = format!("custom-{hash}");
+        if let Some(voice) = self.imported_voice(&key) {
+            return Ok(voice);
+        }
+        fs::rename(folder, root.join(&key)).map_err(import_error)?;
+        self.imported_voice(&key)
+            .ok_or_else(|| import_error("Cannot load the imported ZeroTTS voice"))
+    }
+
+    #[cfg(target_os = "ios")]
+    pub fn install_zero_tts(&self) -> LibraryResult<()> {
+        verify_zero_tts(&self.zero_tts()).map_err(download_error)
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    pub fn install_zero_tts(&self) -> LibraryResult<()> {
         let _install = self.install.lock().map_err(download_error)?;
-        let target = self.vivos();
-        if verify_vivos(&target).is_ok() {
+        let target = self.zero_tts();
+        if verify_zero_tts(&target).is_ok() {
             return Ok(());
         }
-        fs::create_dir_all(&self.root).map_err(download_error)?;
-        let staging = tempfile::Builder::new()
-            .prefix(".folio-voice-")
-            .tempdir_in(&self.root)
-            .map_err(download_error)?;
-        let archive = staging.path().join("vivos.tar.bz2");
-        command_ok(
-            system_tool("curl.exe")?
-                .args([
-                    "--disable",
-                    "--silent",
-                    "--show-error",
-                    "--fail",
-                    "--location",
-                    "--proto",
-                    "=https",
-                    "--proto-redir",
-                    "=https",
-                    "--connect-timeout",
-                    "15",
-                    "--max-time",
-                    "180",
-                    "--max-filesize",
-                    "33409065",
-                    "--output",
-                ])
-                .arg(&archive)
-                .arg(ARCHIVE_URL)
-                .output(),
-        )?;
-        if !matches_hash(&archive, ARCHIVE_SHA).map_err(download_error)? {
-            return Err(download_error("VIVOS archive checksum mismatch"));
-        }
-        command_ok(
-            system_tool("tar.exe")?
-                .arg("-xf")
-                .arg(&archive)
-                .arg("-C")
-                .arg(staging.path())
-                .args(
-                    FILES
-                        .iter()
-                        .map(|(name, _)| format!("{ARCHIVE_FOLDER}/{name}")),
-                )
-                .output(),
-        )?;
-        let extracted = staging.path().join(ARCHIVE_FOLDER);
-        verify_vivos(&extracted).map_err(download_error)?;
-        let old = staging.path().join("previous");
-        if target.exists() {
-            fs::rename(&target, &old).map_err(download_error)?;
-        }
-        if let Err(error) = fs::rename(&extracted, &target) {
-            if old.exists()
-                && let Err(restore) = fs::rename(old, target)
-            {
-                let retained = staging.keep();
+        let stage = self.staging()?;
+        let folder = stage.path().join("zero-tts");
+        let mut manifest = zero_manifest();
+        for file in &manifest.files {
+            let path = folder.join(&file.path);
+            fs::create_dir_all(path.parent().expect("model file parent"))
+                .map_err(download_error)?;
+            let url = format!(
+                "https://huggingface.co/zeroweight-ai/ZeroTTS/resolve/{}/{}",
+                manifest.revision, file.path
+            );
+            download_to(&url, &path, &file.bytes.to_string())?;
+            if !matches_hash(&path, &file.sha256).map_err(download_error)? {
                 return Err(download_error(format!(
-                    "{error}. Restore failed: {restore}. Backup: {}",
-                    retained.display()
+                    "ZeroTTS checksum mismatch: {}",
+                    file.path
                 )));
             }
-            return Err(download_error(error));
         }
-        Ok(())
+        self.runtime.quantize(&folder).map_err(download_error)?;
+        for file in &mut manifest.files {
+            if ZERO_QUANTIZED.contains(&file.path.as_str()) {
+                let path = folder.join(&file.path);
+                file.bytes = fs::metadata(&path).map_err(download_error)?.len();
+                file.sha256 = file_hash(&path).map_err(download_error)?;
+            }
+        }
+        fs::write(
+            folder.join("LICENSE"),
+            include_str!("../../zero-tts/LICENSE"),
+        )
+        .map_err(download_error)?;
+        fs::write(folder.join("NOTICE"), include_str!("../../zero-tts/NOTICE"))
+            .map_err(download_error)?;
+        let licenses = folder.join("LICENSES");
+        fs::create_dir_all(&licenses).map_err(download_error)?;
+        fs::write(
+            licenses.join("MOSS-Audio-Tokenizer-Apache-2.0.txt"),
+            include_str!("../../zero-tts/MOSS-Apache-2.0.txt"),
+        )
+        .map_err(download_error)?;
+        let integrity = serde_json::to_vec(&manifest).map_err(download_error)?;
+        fs::write(folder.join(ZERO_INTEGRITY), integrity).map_err(download_error)?;
+        verify_zero_tts(&folder).map_err(download_error)?;
+        publish_pack(stage, &folder, &target)
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    fn staging(&self) -> LibraryResult<tempfile::TempDir> {
+        fs::create_dir_all(&self.root).map_err(download_error)?;
+        tempfile::Builder::new()
+            .prefix(".folio-voice-")
+            .tempdir_in(&self.root)
+            .map_err(download_error)
     }
 }
 
-pub fn verify_vivos(path: &Path) -> Result<(), String> {
-    for (name, expected) in FILES {
-        if !matches_hash(&path.join(name), expected).map_err(|err| err.to_string())? {
-            return Err(format!("Invalid SHA-256 for VIVOS asset {name}"));
+fn import_error(detail: impl ToString) -> LibraryError {
+    LibraryError::new(ErrorCode::VoiceImportFailed, detail.to_string())
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn publish_pack(staging: tempfile::TempDir, extracted: &Path, target: &Path) -> LibraryResult<()> {
+    let old = staging.path().join("previous");
+    if target.exists() {
+        fs::rename(target, &old).map_err(download_error)?;
+    }
+    if let Err(error) = fs::rename(extracted, target) {
+        if old.exists()
+            && let Err(restore) = fs::rename(old, target)
+        {
+            let retained = staging.keep();
+            return Err(download_error(format!(
+                "{error}. Restore failed: {restore}. Backup: {}",
+                retained.display()
+            )));
+        }
+        return Err(download_error(error));
+    }
+    Ok(())
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn download_to(url: &str, path: &Path, max_bytes: &str) -> LibraryResult<()> {
+    command_ok(
+        curl_command()?
+            .args([
+                "--disable",
+                "--silent",
+                "--show-error",
+                "--fail",
+                "--location",
+                "--proto",
+                "=https",
+                "--proto-redir",
+                "=https",
+                "--connect-timeout",
+                "15",
+                "--max-time",
+                "300",
+                "--max-filesize",
+                max_bytes,
+                "--output",
+            ])
+            .arg(path)
+            .arg(url)
+            .output(),
+    )
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+pub fn verify_zero_tts(root: &Path) -> Result<(), String> {
+    let original = zero_manifest();
+    let bytes = fs::read(root.join(ZERO_INTEGRITY)).map_err(|error| error.to_string())?;
+    let installed: ModelManifest =
+        serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+    if installed.revision != original.revision || installed.files.len() != original.files.len() {
+        return Err("ZeroTTS package version mismatch".into());
+    }
+    for (entry, expected) in installed.files.iter().zip(&original.files) {
+        if entry.path != expected.path
+            || (!ZERO_QUANTIZED.contains(&entry.path.as_str()) && entry != expected)
+            || (ZERO_QUANTIZED.contains(&entry.path.as_str()) && entry.bytes >= expected.bytes)
+        {
+            return Err("ZeroTTS manifest mismatch".into());
+        }
+        let path = root.join(&entry.path);
+        if fs::metadata(&path)
+            .map_err(|error| error.to_string())?
+            .len()
+            != entry.bytes
+            || !matches_hash(&path, &entry.sha256).map_err(|error| error.to_string())?
+        {
+            return Err(format!("Invalid SHA-256 for ZeroTTS asset {}", entry.path));
         }
     }
     Ok(())
 }
 
-fn system_tool(name: &str) -> LibraryResult<Command> {
+#[cfg(target_os = "ios")]
+pub fn verify_zero_tts(root: &Path) -> Result<(), String> {
+    // Models are pre-verified during packaging and sealed in the signed app bundle.
+    let manifest: ModelManifest = serde_json::from_slice(
+        &fs::read(root.join(ZERO_INTEGRITY)).map_err(|error| error.to_string())?,
+    )
+    .map_err(|error| error.to_string())?;
+    let original: ModelManifest = serde_json::from_str(include_str!("../../zero-tts/model.json"))
+        .expect("embedded ZeroTTS manifest");
+    if manifest.revision != original.revision || manifest.files.len() != original.files.len() {
+        return Err("ZeroTTS package version mismatch".into());
+    }
+    for (entry, original) in manifest.files.iter().zip(&original.files) {
+        let quantized = ZERO_QUANTIZED.contains(&entry.path.as_str());
+        if entry.path != original.path
+            || (!quantized && entry != original)
+            || (quantized && (entry.bytes == 0 || entry.bytes >= original.bytes))
+            || fs::metadata(root.join(&entry.path))
+                .map_err(|error| error.to_string())?
+                .len()
+                != entry.bytes
+        {
+            return Err(format!("Invalid bundled ZeroTTS model file {}", entry.path));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn curl_command() -> LibraryResult<Command> {
     let mut path = [0; 512];
     let count = unsafe { GetSystemDirectoryW(Some(&mut path)) } as usize;
     if count == 0 || count >= path.len() {
         return Err(download_error("Cannot find the Windows system directory"));
     }
     let path = PathBuf::from(String::from_utf16_lossy(&path[..count]));
-    let mut command = Command::new(path.join(name));
+    let mut command = Command::new(path.join("curl.exe"));
     command.creation_flags(0x0800_0000);
     Ok(command)
 }
 
+#[cfg(target_os = "linux")]
+fn curl_command() -> LibraryResult<Command> {
+    option_env!("FOLIO_CURL")
+        .map(Command::new)
+        .ok_or_else(|| download_error("The Folio package is missing curl"))
+}
+
+#[cfg(any(windows, target_os = "linux"))]
 fn command_ok(output: std::io::Result<Output>) -> LibraryResult<()> {
     let output = output.map_err(download_error)?;
     if !output.status.success() {

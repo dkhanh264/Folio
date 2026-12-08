@@ -1,3 +1,5 @@
+import { speechNodeText } from './text-walker.js'
+
 const NS = {
     XML: 'http://www.w3.org/XML/1998/namespace',
     SSML: 'http://www.w3.org/2001/10/synthesis',
@@ -21,7 +23,7 @@ const getAlphabet = el => {
     return x ? x : el.parentElement ? getAlphabet(el.parentElement) : null
 }
 
-const getSegmenter = (lang = 'en', granularity = 'word') => {
+const getSegmenter = (lang = 'en', granularity = 'word', prepare = str => str) => {
     const segmenter = new Intl.Segmenter(lang, { granularity })
     const granularityIsWord = granularity === 'word'
     return function* (strs, makeRange) {
@@ -29,8 +31,9 @@ const getSegmenter = (lang = 'en', granularity = 'word') => {
         let name = 0
         let strIndex = -1
         let sum = 0
-        for (const { index, segment, isWordLike } of segmenter.segment(str)) {
+        for (const { index, segment: boundary, isWordLike } of segmenter.segment(prepare(str))) {
             if (granularityIsWord && !isWordLike) continue
+            const segment = str.slice(index, index + boundary.length)
             const text = granularity === 'sentence' ? segment.trim() : segment
             if (!text) continue
             const start = index + segment.indexOf(text)
@@ -141,7 +144,16 @@ function* getBlocks(doc) {
     if (!rangeIsEmpty(last)) yield last
 }
 
-// Expose sentence ranges directly for engines that accept plain text queues.
+// Mask editorial line breaks and ambiguous punctuation for segmentation only.
+// Preserve UTF-16 offsets so the speech text and the displayed range agree.
+export const prepareSentenceBoundaries = (str, language) => {
+    const flattened = str.replace(/[\r\n\u2028\u2029]/g, ' ')
+        .replace(/[!?]+(?=["'”’»\)\]]+\s+\p{Ll})/gu, stop => '·'.repeat(stop.length))
+    return /^(?:vi(?:-|$)|vie$|und$)/i.test(language) ? flattened.replace(
+        /(?<![\p{L}\p{N}])(?:pgs|gs|ths|ts|bs|tp|q|p)\.(?=\s*[\p{L}\p{N}])/giu,
+        abbreviation => abbreviation.slice(0, -1) + '·') : flattened
+}
+
 export function* sentenceRanges(doc, textWalker, fallbackLanguage, filter) {
     let paragraph = 0
     for (const block of getBlocks(doc)) {
@@ -151,10 +163,11 @@ export function* sentenceRanges(doc, textWalker, fallbackLanguage, filter) {
         try {
             language = Intl.getCanonicalLocales(language)[0] ?? fallbackLanguage
         } catch {
-            language = fallbackLanguage
+            language = 'und'
         }
-        const sentences = getSegmenter(language, 'sentence')
-        for (const [, range, text] of textWalker(block, sentences, filter))
+        const sentences = getSegmenter(language, 'sentence',
+            str => prepareSentenceBoundaries(str, language))
+        for (const [, range, text] of textWalker(block, sentences, filter, speechNodeText))
             yield { paragraph, language: getLang(range.startContainer.parentElement)
                 || language, range, text }
         paragraph++

@@ -1,3 +1,5 @@
+import { loadSectionFrame } from './section-frame.js'
+
 const parseViewport = str => str
     ?.split(/[,;\s]/) // NOTE: technically, only the comma is valid
     ?.filter(x => x)
@@ -5,9 +7,10 @@ const parseViewport = str => str
 
 const getViewport = (doc, viewport) => {
     // use `viewBox` for SVG
-    if (doc.documentElement.localName === 'svg') {
-        const [, , width, height] = doc.documentElement
-            .getAttribute('viewBox')?.split(/\s/) ?? []
+    const svg = doc.documentElement.localName === 'svg' ? doc.documentElement
+        : doc.URL === 'about:srcdoc' ? doc.querySelector('body > svg:only-child') : null
+    if (svg) {
+        const [, , width, height] = svg.getAttribute('viewBox')?.split(/\s/) ?? []
         return { width, height }
     }
 
@@ -88,20 +91,10 @@ export class FixedLayout extends HTMLElement {
         iframe.setAttribute('part', 'filter')
         this.#root.append(element)
         if (!src) return { blank: true, element, iframe }
-        return new Promise(resolve => {
-            iframe.addEventListener('load', () => {
-                const doc = iframe.contentDocument
-                this.dispatchEvent(new CustomEvent('load', { detail: { doc, index } }))
-                const { width, height } = getViewport(doc, this.defaultViewport)
-                resolve({
-                    element, iframe,
-                    width: parseFloat(width),
-                    height: parseFloat(height),
-                    onZoom,
-                })
-            }, { once: true })
-            iframe.src = src
-        })
+        const doc = await loadSectionFrame(iframe, src)
+        this.dispatchEvent(new CustomEvent('load', { detail: { doc, index } }))
+        const { width, height } = getViewport(doc, this.defaultViewport)
+        return { element, iframe, width: parseFloat(width), height: parseFloat(height), onZoom }
     }
     #render(side = this.#side) {
         if (!side) return

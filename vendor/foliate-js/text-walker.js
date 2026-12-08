@@ -24,14 +24,16 @@ const acceptNode = node => {
     return NodeFilter.FILTER_ACCEPT
 }
 
-export const textWalker = function* (x, func, filterFunc) {
+export const speechNodeText = node => node.localName === 'br' ? ' ' : node.nodeValue ?? ''
+
+export const textWalker = function* (x, func, filterFunc, nodeText = node => node.nodeValue ?? '') {
     const filter = NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT
         | NodeFilter.SHOW_CDATA_SECTION
     const root = x.commonAncestorContainer ?? x.body ?? x
     const walker = document.createTreeWalker(root, filter, { acceptNode: filterFunc || acceptNode })
     const walk = x.commonAncestorContainer ? walkRange : walkDocument
     const nodes = walk(x, walker)
-    const strs = nodes.map(node => node.nodeValue ?? '')
+    const strs = nodes.map(nodeText)
     const makeRange = (startIndex, startOffset, endIndex, endOffset) => {
         const range = document.createRange()
         range.setStart(nodes[startIndex], startOffset)

@@ -15,6 +15,7 @@ import type {
   SpeechControl,
   SpeechEvent,
   SpeechOptions,
+  SpeechVoice,
   VoiceLibrary,
 } from './ipc.generated'
 
@@ -58,7 +59,11 @@ export const annotationApi = {
 
 export const speechApi = {
   voices: () => invoke<VoiceLibrary>('speech_voices'),
-  downloadVivos: () => invoke<VoiceLibrary>('speech_download_vivos'),
+  downloadVoice: () => invoke<VoiceLibrary>('speech_download_zero_tts'),
+  importVoice: (title: string) =>
+    invoke<SpeechVoice | null>('speech_import_voice', { title }),
+  prepare: (session: string, batch: SpeechBatch, options: SpeechOptions) =>
+    invoke<void>('speech_prepare', { session, batch, options }),
   start: (
     session: string,
     batch: SpeechBatch,
@@ -93,8 +98,10 @@ const codes: ReadonlySet<string> = new Set<ErrorCode>([
   'invalidAnnotation',
   'speechUnavailable',
   'speechFailed',
-  'piperUnavailable',
+  'zeroTtsUnavailable',
   'voiceDownloadFailed',
+  'invalidVoicePack',
+  'voiceImportFailed',
 ])
 
 export function errorKey(error: unknown) {

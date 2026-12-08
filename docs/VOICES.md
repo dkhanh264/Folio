@@ -2,14 +2,34 @@
 
 ## Windows
 
-Bản 0.6.0 cài sẵn **Piper – VAIS1000**, giọng tiếng Việt chạy trên CPU. Mở EPUB tiếng Việt và bấm **Đọc to**. Nếu sách thiếu thông tin ngôn ngữ hoặc bạn muốn chọn tay, vào **Tùy chọn đọc to → Giọng đọc → Piper – VAIS1000**. Nút **Nghe thử giọng** phát một đoạn mẫu. Folio tự chọn giọng Windows cho sách tiếng Anh.
+Từ 0.9.0, chọn **Giọng đọc → Tải ZeroTTS INT8**. Folio tải khoảng 904 MB trọng số chính thức và chuyển ba đồ thị ONNX sang INT8 ngay trên máy. Gói sau khi chuẩn bị khoảng 355 MB. Chọn **ZeroTTS – Mai Chi** hoặc một trong bảy giọng còn lại rồi bấm **Nghe thử giọng** hay **Đọc to**. Folio chuẩn hóa số, ngày và giờ. Từ 0.9.2, Folio tạo đủ âm thanh của từng câu và tính lượng đệm theo thời lượng phát. Sau khi tải, việc đọc chạy ngoại tuyến bằng CPU. [Mô hình và cách tạo bản INT8](https://github.com/zeroweight-ai/ZeroTTS#quantization)
 
-Từ 0.7.0, mở **Giọng đọc → Tải Piper VIVOS** để lấy gói khoảng 33 MB. Sau khi tải, 65 giọng VIVOS xuất hiện trong danh sách và phát ngoại tuyến qua cả lần mở lại Folio. Gói dành cho mục đích phi thương mại. VIVOS dùng model thử nghiệm và có thể đọc sai một số thanh tiếng Việt. VAIS1000 vẫn là giọng tự chọn khi đọc EPUB tiếng Việt. [Mẫu nghe Piper VIVOS](https://k2-fsa.github.io/sherpa/onnx/tts/all/Vietnamese/vits-piper-vi_VN-vivos-x_low.html) · [Model card](https://huggingface.co/rhasspy/piper-voices/blob/main/vi/vi_VN/vivos/x_low/MODEL_CARD)
+Từ 0.9.3, Folio chuẩn bị sớm nhiều câu hơn và tính thêm độ dài câu kế khi bắt đầu phát. Nếu hết âm thanh đã đệm, Folio phát tiếp ngay khi câu kế sẵn sàng bằng giọng đang chọn.
 
-Windows cũng cung cấp giọng tiếng Việt **An** trong phần giọng kế thừa. Sau khi thêm từ cài đặt Giọng nói của Windows, khởi động lại Folio để cập nhật danh sách. [Hướng dẫn Microsoft](https://support.microsoft.com/en-gb/accessibility/windows/narrator/appendix-a-supported-languages-and-voices)
+Từ 0.9.4, cuộn trang khi câu đang đọc vẫn hiển thị sẽ giữ câu đó tiếp tục phát. Nếu ZeroTTS tạo đoạn âm thanh quá ngắn, im lặng hoặc chạm giới hạn do lặp, Folio thử tạo lại bằng cùng giọng.
+
+Từ 0.9.5, Folio dùng cùng ranh giới câu cho viền xanh và giọng đọc, kể cả khi EPUB xuống dòng hoặc đổi kiểu chữ trong câu. ZeroTTS tạo cả câu trước. Folio chỉ chia đoạn để phục hồi lỗi tạo giọng hoặc khi vượt giới hạn mô hình, rồi ghép âm thanh trước khi phát.
+
+Từ 0.9.6, Folio đối chiếu âm thanh ZeroTTS với lời sách ngay trên máy. Trình đọc tô nền từng từ có mốc khớp và giữ viền xanh cho nguyên câu. Nếu phần cuối có dấu hiệu thiếu lời, Folio thử tạo lại bằng cùng giọng và so sánh trước khi phát. Bộ nhận dạng tiếng Việt đi kèm bản Windows. [Mô hình nhận dạng](https://huggingface.co/zzasdf/viet_iter3_pseudo_label)
+
+Từ 0.10.0, Folio dùng ZeroTTS cho mọi lượt đọc to trên Windows. Khi nâng cấp, Folio dùng lại gói ZeroTTS đã tải và giữ giọng ZeroTTS đã chọn. Nếu trước đó bạn chọn một bộ giọng cũ, Folio chuyển sang Mai Chi.
+
+Từ 0.11.0, sau khi cài ZeroTTS INT8, vào **Giọng đọc → Nhập giọng** và chọn tệp ZIP gốc xuất từ ZeroWeight Audio. Chọn giọng vừa nhập trong danh sách rồi bấm **Nghe thử giọng** hoặc **Đọc to**. Folio kiểm tra và lưu giọng trên máy để dùng ngoại tuyến sau khi mở lại. [Hướng dẫn xuất gói giọng ZeroTTS](https://github.com/zeroweight-ai/ZeroTTS/blob/main/docs/VOICES.md#cloning-your-own-voice)
+
+Từ 0.12.0, Folio giới hạn thời gian các luồng ZeroTTS chờ việc và chuẩn bị thêm câu theo lượng âm thanh chưa phát. **Dừng đọc** giải phóng bộ nhớ của ZeroTTS. Lần đọc tiếp theo nạp lại mô hình và dùng giọng đã chọn. **Tạm dừng** giữ sẵn âm thanh để đọc tiếp.
+
+Từ 0.13.0, Folio nạp bộ tạo giọng và bộ nhận dạng tiếng Việt song song, với mức ưu tiên xử lý âm thanh cho tiến trình ZeroTTS trên Windows. Folio tính thời gian tạo câu còn lại để bắt đầu phát khi có đủ âm thanh đệm. ZeroTTS giải phóng bộ nhớ làm việc giữa các lượt tạo âm thanh để giảm RAM khi đang đọc.
+
+Từ 0.14.0, Folio chuẩn bị bộ phát Windows và các phần của ZeroTTS song song khi bạn bấm **Đọc to**. Với câu đầu đã tạo đủ thời lượng và mô hình đang tạo giọng đủ nhanh, Folio bắt đầu phát sớm hơn trong lúc chuẩn bị câu kế tiếp.
 
 ## Phát triển và kiểm thử
 
-Chạy `pwsh -File scripts/fetch-neural.ps1` ở thư mục dự án trước khi build Windows. Script kiểm tra SHA-256 của các tệp tải, tạo metadata và bảng token cho model, rồi chuẩn bị tài nguyên NSIS. Khi khởi động, Folio nạp model và DLL từ bộ cài. [Nguồn và thông báo giấy phép](LICENSES.md)
+Chạy `pwsh -File scripts/fetch-zerotts.ps1` ở thư mục dự án trước khi build Windows. Script dùng Python có pip trên máy build để chuẩn bị Python nhúng và các thư viện đã ghim. Bản Windows cài xong dùng bộ chạy đi kèm. [Nguồn và thông báo giấy phép](LICENSES.md)
 
-Các giọng trên NixOS và iPhone vẫn cần backend của từng nền tảng. NixOS dự kiến dùng speech-dispatcher cho giọng hệ thống. iOS dự kiến dùng giọng tải ở **Cài đặt → Trợ năng → Nội dung được đọc → Giọng nói**.
+## NixOS
+
+`nix build` và `nix run` dùng runtime ZeroTTS và mô hình nhận dạng đi kèm gói Nix. Tải **ZeroTTS INT8** một lần trong **Giọng đọc**, rồi dùng giọng có sẵn hoặc nhập ZIP từ ZeroWeight Audio như trên Windows. Folio nhớ giọng đã chọn, tạo sẵn các câu tiếp theo và dùng mốc của bộ nhận dạng tiếng Việt để tô từng từ. **Dừng đọc** thoát tiến trình ZeroTTS để trả lại RAM.
+
+Gói x86-64 dùng NumPy yêu cầu CPU hỗ trợ mức x86-64-v2.
+
+Từ 0.14.1, Folio trên NixOS chuẩn bị tối đa hai câu ở vị trí đang mở và dùng lại âm thanh nếu bạn bắt đầu đọc ở cùng vị trí bằng cùng giọng. Máy tự trả lại bộ nhớ nếu bạn chưa bắt đầu đọc sau 25 giây. Bộ giải mã dùng các khối lớn hơn để giảm số lần chạy, còn Folio tiếp tục kiểm tra cả câu và căn thời điểm tô từ trước khi phát.

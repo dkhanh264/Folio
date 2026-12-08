@@ -1,0 +1,6 @@
+Vietnamese speech recognition for Folio's local word timing
+
+Model: sherpa-onnx-zipformer-vi-int8-2025-04-20, distributed by sherpa-onnx
+Original weights: https://huggingface.co/zzasdf/viet_iter3_pseudo_label
+Model and sherpa-onnx license: Apache License 2.0 (see LICENSE.txt)
+https://k2-fsa.github.io/sherpa/onnx/pretrained_models/offline-transducer/zipformer-transducer-models.html

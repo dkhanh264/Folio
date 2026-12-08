@@ -1,16 +1,37 @@
 # Folio trên iPhone
 
-Folio đặt deployment target iOS 16.0. Trên macOS có Xcode và Rustup, có thể tạo IPA để ký lại bằng các lệnh sau. [Phân phối iOS với Tauri](https://v2.tauri.app/distribute/app-store/)
+Folio đặt deployment target iOS 16.0. Cấu hình bản iPhone đóng gói ZeroTTS INT8, tám giọng tiếng Việt và bộ căn thời gian Sherpa-ONNX trong app. Sau khi cài, Folio có thể đọc và tô từ ở chế độ máy bay. Mục **Nhập giọng** mở gói ZIP ZeroWeight Audio từ Tệp trên iPhone. Phần phát âm thanh và trải nghiệm đọc cần được xác nhận trên iPhone thật.
+
+## Tạo IPA
+
+Các lệnh sau dùng Mac Apple Silicon có Xcode, Rustup, pnpm và Python 3.12. Python dùng để chuẩn bị model lúc build. [Phân phối iOS với Tauri](https://v2.tauri.app/distribute/app-store/)
 
 ```sh
 pnpm install --frozen-lockfile
 rustup target add aarch64-apple-ios
+python3.12 -m venv src-tauri/neural-assets/ios-build-venv
+. src-tauri/neural-assets/ios-build-venv/bin/activate
+python -m pip install --only-binary=:all: --require-hashes -r scripts/zerotts-macos-arm64-requirements.txt
+python scripts/prepare-ios-voices.py
+export XCODE_XCCONFIG_FILE="$PWD/src-tauri/Folio.ios.xcconfig"
 pnpm tauri ios init --ci
 pnpm tauri icon src-tauri/icons/app-icon.png
 pnpm tauri ios build --ci --target aarch64 --no-sign -- --locked
+python scripts/prepare-ios-voices.py --verify-ipa src-tauri/gen/apple/build/arm64/*.ipa
 ```
 
+## Đo trên iPhone thật
+
+Dùng bản Release, ghi lại mẫu iPhone, phiên bản iOS, giọng, tốc độ đọc và ngõ âm thanh. Nhập EPUB tiếng Việt, chọn giọng và bật chế độ máy bay. Dùng **Time Profiler**, **VM Tracker** và **Points of Interest** trong Instruments để đo CPU, RAM và các mốc của Folio. [Đo bộ nhớ bằng Xcode và Instruments](https://developer.apple.com/documentation/xcode/gathering-information-about-memory-use)
+
+- Đo thời gian từ chạm **Đọc** đến âm đầu. Các mốc `Read request` và `First PCM at output clock` trong nhóm `io.folio.reader / Narration` tách độ trễ bên trong app. Ghi âm hoặc quay video để tính cả thời gian xử lý chạm và độ trễ của loa.
+- Đo lần mở trang rồi bấm ngay, lần bấm sau khi app có thời gian chuẩn bị câu đầu và lần đọc lại ngay sau khi dừng. Cố định cùng câu đầu và giọng.
+- Ghi CPU trung bình và RAM đỉnh trong ít nhất 60 giây. Ghi RAM trước khi đọc và sau khi dừng 2 giây, 10 giây. Mốc `Models released` xuất hiện khi app đã đóng các session suy luận.
+- Kiểm tra câu dài, ngày giờ, giọng nhập, chỉnh tốc độ, đổi trang và thứ tự tô từ trên cùng EPUB.
+
 ## Apple Account miễn phí
+
+Trên GitHub, chạy **Folio CI** với `ios_only` bật. Bản IPA thử cài từ Windows nằm trong artifact `Folio-ios-unsigned`. Push vào nhánh `codex/ios-test/*` cũng chạy riêng job iOS.
 
 1. Cài AltServer trên máy tính và AltStore Classic trên iPhone theo hướng dẫn của AltStore. Bật Developer Mode nếu iOS yêu cầu.
 2. Lấy IPA trong `Folio-ios-unsigned` từ GitHub Actions, hoặc trong `src-tauri/gen/apple/build/arm64/` sau khi build tại máy. Mở IPA bằng nút `+` trong trang My Apps của AltStore Classic để ký bằng tài khoản của bạn và cài vào máy.

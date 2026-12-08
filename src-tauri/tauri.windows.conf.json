@@ -1,10 +1,10 @@
 {
   "bundle": {
     "resources": {
-      "neural-assets/windows/onnxruntime.dll": "onnxruntime.dll",
-      "neural-assets/windows/onnxruntime_providers_shared.dll": "onnxruntime_providers_shared.dll",
-      "neural-assets/windows/sherpa-onnx-c-api.dll": "sherpa-onnx-c-api.dll",
-      "neural-assets/voices/piper-vi/": "voices/piper-vi/"
+      "neural-assets/windows/zero-tts/": "zero-tts/",
+      "zero-tts/worker.py": "zero-tts/worker.py",
+      "zero-tts/voice_import.py": "zero-tts/voice_import.py",
+      "zero-tts/vi_alignment.py": "zero-tts/vi_alignment.py"
     }
   }
 }

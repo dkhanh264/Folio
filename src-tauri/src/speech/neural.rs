@@ -1,147 +1,78 @@
-use super::{packs, sherpa::Synthesizer, text_norm};
-use crate::model::{SpeechVoice, VoiceEngine};
+use super::{packs::VoicePacks, zero_text::PRESETS, zero_tts};
+use crate::model::SpeechVoice;
 use sha2::{Digest, Sha256};
 use std::{
     fs::File,
     io::{self, Read},
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Sender},
     },
+    time::{Duration, Instant},
 };
 
-const VAIS1000: &str = "piper:vi-VN:vais1000";
-const VIVOS: &str = "piper:vi-VN:vivos:";
-pub const VIVOS_SPEAKERS: u8 = 65;
+pub(super) const ZERO_TTS: &str = "zerotts:int8:";
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum Voice {
-    Vais1000,
-    Vivos(u8),
+    Preset(usize),
+    Imported(SpeechVoice),
+}
+
+impl Default for Voice {
+    fn default() -> Self {
+        Self::Preset(0)
+    }
 }
 
 impl Voice {
     pub fn from_id(id: &str) -> Option<Self> {
-        if id == VAIS1000 {
-            return Some(Self::Vais1000);
-        }
-        let speaker = id.strip_prefix(VIVOS)?.parse::<u8>().ok()?;
-        (speaker < VIVOS_SPEAKERS).then_some(Self::Vivos(speaker))
+        let preset = id.strip_prefix(ZERO_TTS)?;
+        PRESETS
+            .iter()
+            .position(|&(id, _)| id == preset)
+            .map(Self::Preset)
     }
 
-    pub fn describe(self) -> SpeechVoice {
-        let (id, name) = match self {
-            Self::Vais1000 => (VAIS1000.into(), "Piper – VAIS1000".into()),
-            Self::Vivos(speaker) => (
-                format!("{VIVOS}{speaker}"),
-                format!("Piper – VIVOS {:02}", speaker + 1),
-            ),
-        };
-        SpeechVoice {
-            id,
-            name,
-            language: "vi-VN".into(),
-            engine: VoiceEngine::Piper,
-        }
+    pub fn catalog() -> impl Iterator<Item = SpeechVoice> {
+        (0..PRESETS.len()).map(|index| Self::Preset(index).describe())
     }
 
-    fn speaker(self) -> i32 {
+    pub fn describe(&self) -> SpeechVoice {
         match self {
-            Self::Vais1000 => 0,
-            Self::Vivos(speaker) => i32::from(speaker),
-        }
-    }
-
-    fn vivos(self) -> bool {
-        matches!(self, Self::Vivos(_))
-    }
-}
-
-const ASSETS: [(&str, &str); 4] = [
-    (
-        "vi_VN-vais1000-medium.onnx",
-        "35e0badc785107777df22fc632dace10804c211142962e7fc6178e83e9d619da",
-    ),
-    (
-        "tokens.txt",
-        "e8a50ae0c75612d18cfcf3f90800dca79f961e3ed97f9574f3535194469187fd",
-    ),
-    (
-        "lexicon-vi.txt",
-        "c9ba2697952d3bc68d3edb4faa83e6ba93d1d7ec799ee18db1c7b89d4163cddb",
-    ),
-    (
-        "vietnamese_tn.fst",
-        "14a7a5d044a929004d59e3460d8d044159bf5c144f0a722490397019c1b77b1d",
-    ),
-];
-
-pub struct Pack {
-    dll: PathBuf,
-    voice: PathBuf,
-}
-
-impl Pack {
-    pub fn find(resource_directory: PathBuf) -> Option<Self> {
-        let pack = Self {
-            dll: resource_directory.join("sherpa-onnx-c-api.dll"),
-            voice: resource_directory.join("voices/piper-vi"),
-        };
-        if pack.dll.is_file()
-            && ASSETS
-                .iter()
-                .all(|(name, _)| pack.voice.join(name).is_file())
-        {
-            return Some(pack);
-        }
-        #[cfg(debug_assertions)]
-        {
-            let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("neural-assets");
-            let dev = Self {
-                dll: assets.join("windows/sherpa-onnx-c-api.dll"),
-                voice: assets.join("voices/piper-vi"),
-            };
-            if dev.dll.is_file()
-                && ASSETS
-                    .iter()
-                    .all(|(name, _)| dev.voice.join(name).is_file())
-            {
-                return Some(dev);
+            Self::Preset(index) => {
+                let (preset, name) = PRESETS[*index];
+                SpeechVoice {
+                    id: format!("{ZERO_TTS}{preset}"),
+                    name: format!("ZeroTTS – {name}"),
+                    language: "vi-VN".into(),
+                }
             }
+            Self::Imported(voice) => voice.clone(),
         }
-        None
     }
 
-    fn open(&self, vivos: Option<&Path>) -> Result<Synthesizer, String> {
-        for &(name, expected) in &ASSETS[if vivos.is_some() { 2 } else { 0 }..] {
-            if !matches_hash(&self.voice.join(name), expected).map_err(|err| err.to_string())? {
-                return Err(format!("Invalid SHA-256 for voice asset {name}"));
-            }
-        }
-        if let Some(path) = vivos {
-            packs::verify_vivos(path)?;
-            Synthesizer::open(
-                &self.dll,
-                &self.voice,
-                path,
-                packs::VIVOS_MODEL,
-                (0.667, 0.8),
-            )
-        } else {
-            Synthesizer::open(
-                &self.dll,
-                &self.voice,
-                &self.voice,
-                ASSETS[0].0,
-                (0.5, 0.333),
-            )
+    pub fn custom_key(id: &str) -> Option<&str> {
+        id.strip_prefix(ZERO_TTS)
+            .filter(|id| id.starts_with("custom-"))
+    }
+
+    pub(super) fn key(&self) -> &str {
+        match self {
+            Self::Preset(index) => PRESETS[*index].0,
+            Self::Imported(voice) => Self::custom_key(&voice.id).expect("imported ZeroTTS ID"),
         }
     }
 }
 
+#[cfg(any(windows, target_os = "linux"))]
 pub(super) fn matches_hash(path: &Path, expected: &str) -> io::Result<bool> {
+    Ok(file_hash(path)? == expected)
+}
+
+pub(super) fn file_hash(path: &Path) -> io::Result<String> {
     let mut file = File::open(path)?;
     let mut sha = Sha256::new();
     let mut buffer = [0; 64 * 1024];
@@ -152,92 +83,147 @@ pub(super) fn matches_hash(path: &Path, expected: &str) -> io::Result<bool> {
         }
         sha.update(&buffer[..read]);
     }
-    let actual: String = sha
+    Ok(sha
         .finalize()
         .iter()
         .map(|byte| format!("{byte:02x}"))
-        .collect();
-    Ok(actual == expected)
+        .collect())
 }
 
 pub type Wave = Vec<u8>;
 
+#[derive(Clone, Copy, serde::Deserialize)]
+pub struct WordTime {
+    pub start: i32,
+    pub end: i32,
+    pub millis: u32,
+}
+
+pub struct Audio {
+    pub wave: Wave,
+    pub words: Vec<WordTime>,
+    pub render_time: Duration,
+}
+
+#[cfg(test)]
+impl From<Wave> for Audio {
+    fn from(wave: Wave) -> Self {
+        Self {
+            wave,
+            words: Vec::new(),
+            render_time: Duration::ZERO,
+        }
+    }
+}
+
 pub struct Job {
     pub voice: Voice,
     pub text: String,
-    pub rate: f64,
     pub cancelled: Arc<AtomicBool>,
-    pub respond: Box<dyn FnOnce(Result<Wave, String>) + Send>,
+    pub respond: Box<dyn FnOnce(Result<Audio, String>) + Send>,
 }
 
-pub fn start(pack: Pack, vivos: Option<PathBuf>) -> Option<Sender<Job>> {
-    let (sender, receiver) = mpsc::channel::<Job>();
+enum Request {
+    Generate(Job, Arc<AtomicBool>),
+    Release,
+}
+
+pub struct Worker {
+    sender: Sender<Request>,
+    released: Arc<AtomicBool>,
+}
+
+impl Worker {
+    pub fn submit(&self, job: Job) -> bool {
+        self.sender
+            .send(Request::Generate(job, Arc::clone(&self.released)))
+            .is_ok()
+    }
+
+    pub fn release(&mut self) {
+        self.released.store(true, Ordering::Relaxed);
+        let _ = self.sender.send(Request::Release);
+        self.released = Arc::new(AtomicBool::new(false));
+    }
+}
+
+pub fn start(store: Arc<VoicePacks>) -> Option<Worker> {
+    let (sender, receiver) = mpsc::channel();
     std::thread::Builder::new()
-        .name("folio-piper".into())
+        .name("folio-zerotts".into())
         .spawn(move || {
-            let mut current_vivos = false;
-            let mut model = pack.open(None);
-            while let Ok(job) = receiver.recv() {
-                if job.cancelled.load(Ordering::Relaxed) {
+            let mut model: Option<zero_tts::Synthesizer> = None;
+            let pack = store.zero_tts();
+            while let Ok(request) = receiver.recv() {
+                let Request::Generate(job, released) = request else {
+                    #[cfg(target_os = "ios")]
+                    if model.is_some() {
+                        drop(model.take());
+                        super::pcm_player::marker(3);
+                    }
+                    #[cfg(not(target_os = "ios"))]
+                    {
+                        model = None;
+                    }
                     continue;
-                }
-                if job.voice.vivos() != current_vivos || model.is_err() {
-                    current_vivos = job.voice.vivos();
-                    model = if current_vivos {
-                        vivos
-                            .as_deref()
-                            .ok_or_else(|| "VIVOS voice pack is unavailable".to_owned())
-                            .and_then(|path| pack.open(Some(path)))
-                    } else {
-                        pack.open(None)
-                    };
-                }
-                if job.cancelled.load(Ordering::Relaxed) {
-                    continue;
-                }
-                let result = match &model {
-                    Ok(model) => synthesize(model, &job),
-                    Err(error) => Err(error.clone()),
                 };
-                if !job.cancelled.load(Ordering::Relaxed) {
+                let cancelled =
+                    || released.load(Ordering::Relaxed) || job.cancelled.load(Ordering::Relaxed);
+                if cancelled() {
+                    continue;
+                }
+                if model.as_mut().is_some_and(|engine| !engine.is_running()) {
+                    model = None;
+                }
+                if model.is_none() {
+                    let opened = zero_tts::Synthesizer::open(
+                        store.runtime(),
+                        &pack,
+                        &store.imported_root(),
+                        &released,
+                    );
+                    match opened {
+                        Ok(engine) => model = Some(engine),
+                        Err(error) => {
+                            if !cancelled() {
+                                (job.respond)(Err(error));
+                            }
+                            continue;
+                        }
+                    }
+                }
+                let began = Instant::now();
+                let mut result = model.as_mut().expect("opened ZeroTTS model").generate(
+                    &job.text,
+                    job.voice.key(),
+                    &job.cancelled,
+                    &released,
+                );
+                if let Ok(audio) = &mut result {
+                    audio.render_time = began.elapsed();
+                }
+                if !cancelled() {
                     (job.respond)(result);
                 }
             }
         })
         .ok()
-        .map(|_| sender)
+        .map(|_| Worker {
+            sender,
+            released: Arc::new(AtomicBool::new(false)),
+        })
 }
 
-fn synthesize(model: &Synthesizer, request: &Job) -> Result<Wave, String> {
-    let text = text_norm::vietnamese(&request.text);
-    let speed = request.rate.clamp(0.5, 3.0) as f32;
-    let (samples, rate) =
-        model.generate(&text, speed, request.voice.speaker(), &request.cancelled)?;
-    pcm_wave(trim_silence(&samples, rate), rate)
-}
-
-fn trim_silence(samples: &[f32], rate: u32) -> &[f32] {
-    let active = |sample: &f32| sample.abs() >= 0.002;
-    let Some(first) = samples.iter().position(active) else {
-        return samples;
-    };
-    let Some(last) = samples.iter().rposition(active) else {
-        return samples;
-    };
-    let start = first.saturating_sub((rate / 50) as usize);
-    let end = (last + 1 + (rate / 10) as usize).min(samples.len());
-    &samples[start..end]
-}
-
+#[cfg(any(test, target_os = "ios"))]
 pub(super) fn pcm_wave(samples: &[f32], rate: u32) -> Result<Wave, String> {
     let data_size = u32::try_from(samples.len())
         .ok()
         .and_then(|size| size.checked_mul(2))
         .filter(|&size| size <= u32::MAX - 36)
-        .ok_or_else(|| "Piper output exceeds WAV size limit".to_owned())?;
+        .ok_or_else(|| "Speech output exceeds WAV size limit".to_owned())?;
     let bytes_per_second = rate
         .checked_mul(2)
-        .ok_or_else(|| "Invalid Piper sample rate".to_owned())?;
+        .ok_or_else(|| "Invalid speech sample rate".to_owned())?;
     let mut wave = Vec::with_capacity(data_size as usize + 44);
     wave.extend(b"RIFF");
     wave.extend((36 + data_size).to_le_bytes());
@@ -260,69 +246,44 @@ pub(super) fn pcm_wave(samples: &[f32], rate: u32) -> Result<Wave, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Pack, pcm_wave, synthesize, trim_silence};
-    use std::{
-        path::PathBuf,
-        sync::{Arc, atomic::AtomicBool},
-        time::Instant,
-    };
+    use super::*;
 
     #[test]
-    fn encodes_a_winrt_pcm_stream() {
-        let wave = pcm_wave(&[-1.5, 0.0, 0.5, 1.5], 22_050).unwrap();
-        assert_eq!(&wave[..4], b"RIFF");
-        assert_eq!(&wave[8..12], b"WAVE");
-        assert_eq!(&wave[24..28], &22_050_u32.to_le_bytes());
-        assert_eq!(&wave[36..40], b"data");
-        assert_eq!(&wave[40..44], &8_u32.to_le_bytes());
-        assert_eq!(&wave[44..46], &(-32_767_i16).to_le_bytes());
-        assert_eq!(&wave[50..52], &32_767_i16.to_le_bytes());
-    }
-
-    #[test]
-    fn trims_padding_and_preserves_the_spoken_frames() {
-        let mut samples = vec![0.0; 250];
-        samples[100..120].fill(0.02);
-        let trimmed = trim_silence(&samples, 1_000);
-        assert_eq!(trimmed.len(), 140);
-        assert_eq!(&trimmed[20..40], &samples[100..120]);
-        assert_eq!(trim_silence(&samples[..100], 1_000).len(), 100);
-    }
-
-    #[test]
-    #[ignore = "requires the downloaded Piper voice and sherpa-onnx DLL"]
-    fn bundled_piper_generates_real_vietnamese_pcm() {
-        let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("neural-assets");
-        let pack = Pack {
-            dll: assets.join("windows/sherpa-onnx-c-api.dll"),
-            voice: assets.join("voices/piper-vi"),
+    fn release_cancels_queued_work_and_allows_a_new_run() {
+        let (sender, receiver) = mpsc::channel();
+        let mut worker = Worker {
+            sender,
+            released: Arc::new(AtomicBool::new(false)),
         };
-        let start = Instant::now();
-        let model = pack.open(None).unwrap();
-        let load = start.elapsed();
-        let start = Instant::now();
-        let wave = synthesize(
-            &model,
-            &super::Job {
-                voice: super::Voice::Vais1000,
-                text: "Hôm nay là ngày 15/03/2026. Gió nhẹ thổi qua một cánh đồng xanh.".into(),
-                rate: 1.0,
-                cancelled: Arc::new(AtomicBool::new(false)),
-                respond: Box::new(|_| {}),
-            },
-        )
-        .unwrap();
-        let synthesis = start.elapsed();
-        let duration = (wave.len() - 44) as f64 / 44_100.0;
-        assert!(duration >= 1.5);
+        let job = || Job {
+            voice: Voice::default(),
+            text: "Xin chào.".into(),
+            cancelled: Arc::new(AtomicBool::new(false)),
+            respond: Box::new(|_| {}),
+        };
+        assert!(worker.submit(job()));
+        worker.release();
+        assert!(worker.submit(job()));
         assert!(
-            wave[44..]
-                .windows(2)
-                .any(|bytes| bytes[0] != 0 && bytes[1] != 0)
+            matches!(receiver.recv().unwrap(), Request::Generate(_, released) if released.load(Ordering::Relaxed))
         );
-        println!(
-            "Piper load {load:?}, synthesis {synthesis:?}, audio {duration:.2} s, RTF {:.3}",
-            synthesis.as_secs_f64() / duration
+        assert!(matches!(receiver.recv().unwrap(), Request::Release));
+        assert!(
+            matches!(receiver.recv().unwrap(), Request::Generate(_, released) if !released.load(Ordering::Relaxed))
         );
+    }
+
+    #[test]
+    fn uses_mai_chi_by_default_and_preserves_a_chosen_preset() {
+        assert_eq!(Voice::default().describe().id, "zerotts:int8:maichi");
+        assert_eq!(
+            Voice::from_id("zerotts:int8:tiendat")
+                .unwrap()
+                .describe()
+                .id,
+            "zerotts:int8:tiendat"
+        );
+        assert!(Voice::from_id("piper:vi-VN:vais1000").is_none());
+        assert_eq!(Voice::catalog().count(), 8);
     }
 }

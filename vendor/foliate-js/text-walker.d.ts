@@ -10,6 +10,8 @@ export type TextWalker = <T>(
     ) => Range,
   ) => Iterable<T>,
   filter?: (node: Node) => number,
+  nodeText?: (node: Node) => string,
 ) => Generator<T>
 
 export const textWalker: TextWalker
+export function speechNodeText(node: Node): string

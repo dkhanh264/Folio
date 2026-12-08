@@ -1,0 +1,185 @@
+#import <AVFoundation/AVFoundation.h>
+#import <dispatch/dispatch.h>
+#import <os/signpost.h>
+#include <stdatomic.h>
+#include <stdbool.h>
+
+@interface FolioAudioTimeline : NSObject {
+@public
+    _Atomic(int64_t) completed;
+}
+@property(nonatomic) int64_t submitted;
+@end
+
+@implementation FolioAudioTimeline
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        atomic_init(&completed, 0);
+    }
+    return self;
+}
+@end
+
+@interface FolioAudio : NSObject
+@property(nonatomic, strong) AVAudioEngine *engine;
+@property(nonatomic, strong) AVAudioPlayerNode *player;
+@property(nonatomic, strong) AVAudioUnitTimePitch *pitch;
+@property(nonatomic, strong) AVAudioFormat *format;
+@property(nonatomic, strong) FolioAudioTimeline *timeline;
+@end
+
+@implementation FolioAudio
+@end
+
+static void folioAudioError(NSError *error) {
+    NSLog(@"Folio audio: %@", error.localizedDescription);
+}
+
+void *folio_ios_audio_new(void) {
+    @autoreleasepool {
+        FolioAudio *audio = [[FolioAudio alloc] init];
+        audio.engine = [[AVAudioEngine alloc] init];
+        audio.player = [[AVAudioPlayerNode alloc] init];
+        audio.pitch = [[AVAudioUnitTimePitch alloc] init];
+        audio.format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:48000 channels:1];
+        audio.timeline = [[FolioAudioTimeline alloc] init];
+        if (!audio.engine || !audio.player || !audio.pitch || !audio.format || !audio.timeline) {
+            return NULL;
+        }
+        [audio.engine attachNode:audio.player];
+        [audio.engine attachNode:audio.pitch];
+        [audio.engine connect:audio.player to:audio.pitch format:audio.format];
+        [audio.engine connect:audio.pitch to:audio.engine.mainMixerNode format:audio.format];
+        return (__bridge_retained void *)audio;
+    }
+}
+
+void folio_ios_audio_free(void *handle) {
+    @autoreleasepool {
+        FolioAudio *audio = (__bridge_transfer FolioAudio *)handle;
+        [audio.player stop];
+        [audio.engine stop];
+        [audio.engine reset];
+        [AVAudioSession.sharedInstance setActive:NO
+                                   withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
+                                         error:NULL];
+    }
+}
+
+bool folio_ios_audio_push(void *handle, const uint8_t *pcm, uint32_t frames) {
+    @autoreleasepool {
+        FolioAudio *audio = (__bridge FolioAudio *)handle;
+        AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:audio.format
+                                                               frameCapacity:frames];
+        if (!buffer || !buffer.floatChannelData) {
+            return false;
+        }
+        buffer.frameLength = frames;
+        float *channel = buffer.floatChannelData[0];
+        for (uint32_t i = 0; i < frames; ++i) {
+            uint16_t bits = pcm[2 * i] | ((uint16_t)pcm[2 * i + 1] << 8);
+            channel[i] = (float)(int16_t)bits / 32768.0f;
+        }
+        FolioAudioTimeline *timeline = audio.timeline;
+        int64_t end = timeline.submitted + frames;
+        timeline.submitted = end;
+        [audio.player scheduleBuffer:buffer
+                              atTime:nil
+                             options:0
+              completionCallbackType:AVAudioPlayerNodeCompletionDataPlayedBack
+                   completionHandler:^(AVAudioPlayerNodeCompletionCallbackType type) {
+            if (type == AVAudioPlayerNodeCompletionDataPlayedBack) {
+                int64_t played = atomic_load_explicit(&timeline->completed, memory_order_relaxed);
+                while (played < end &&
+                       !atomic_compare_exchange_weak_explicit(&timeline->completed, &played, end,
+                                                              memory_order_relaxed,
+                                                              memory_order_relaxed)) {}
+            }
+        }];
+        return true;
+    }
+}
+
+bool folio_ios_audio_play(void *handle, double rate) {
+    @autoreleasepool {
+        FolioAudio *audio = (__bridge FolioAudio *)handle;
+        if (!audio.engine.isRunning) {
+            AVAudioSession *session = AVAudioSession.sharedInstance;
+            NSError *error = nil;
+            if (![session setCategory:AVAudioSessionCategoryPlayback
+                                mode:AVAudioSessionModeSpokenAudio
+                             options:0
+                               error:&error] ||
+                ![session setActive:YES error:&error] ||
+                ![audio.engine startAndReturnError:&error]) {
+                folioAudioError(error);
+                return false;
+            }
+        }
+        audio.pitch.rate = (float)rate;
+        [audio.player play];
+        return true;
+    }
+}
+
+void folio_ios_audio_pause(void *handle) {
+    @autoreleasepool {
+        FolioAudio *audio = (__bridge FolioAudio *)handle;
+        [audio.player pause];
+    }
+}
+
+void folio_ios_audio_reset_queue(void *handle) {
+    @autoreleasepool {
+        FolioAudio *audio = (__bridge FolioAudio *)handle;
+        // A stopped buffer can still call its completion block. The block
+        // updates its original timeline and cannot advance the next queue.
+        audio.timeline = [[FolioAudioTimeline alloc] init];
+        [audio.player stop];
+    }
+}
+
+int64_t folio_ios_audio_position(void *handle) {
+    @autoreleasepool {
+        FolioAudio *audio = (__bridge FolioAudio *)handle;
+        if (!audio.engine.isRunning || !audio.player.isPlaying) {
+            return -2;
+        }
+        FolioAudioTimeline *timeline = audio.timeline;
+        int64_t completed = atomic_load_explicit(&timeline->completed, memory_order_relaxed);
+        if (completed > 0 && completed >= timeline.submitted) {
+            return completed;
+        }
+        AVAudioTime *last = audio.player.lastRenderTime;
+        AVAudioTime *time = last ? [audio.player playerTimeForNodeTime:last] : nil;
+        if (!time || !time.isSampleTimeValid) {
+            return completed > 0 ? completed : -1;
+        }
+        double latency = audio.pitch.latency + audio.engine.outputNode.presentationLatency;
+        int64_t estimated = time.sampleTime - (int64_t)(latency * time.sampleRate * audio.pitch.rate);
+        return MAX(completed > 0 ? completed : -1, MIN(estimated, timeline.submitted - 1));
+    }
+}
+
+void folio_ios_narration_marker(uint8_t event) {
+    static os_log_t log;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        log = os_log_create("io.folio.reader", "Narration");
+    });
+    switch (event) {
+        case 0:
+            os_signpost_event_emit(log, OS_SIGNPOST_ID_EXCLUSIVE, "Read request");
+            break;
+        case 1:
+            os_signpost_event_emit(log, OS_SIGNPOST_ID_EXCLUSIVE, "First PCM at output clock");
+            break;
+        case 2:
+            os_signpost_event_emit(log, OS_SIGNPOST_ID_EXCLUSIVE, "Stop");
+            break;
+        case 3:
+            os_signpost_event_emit(log, OS_SIGNPOST_ID_EXCLUSIVE, "Models released");
+            break;
+    }
+}

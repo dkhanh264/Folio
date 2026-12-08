@@ -19,8 +19,10 @@ pub enum ErrorCode {
     InvalidAnnotation,
     SpeechUnavailable,
     SpeechFailed,
-    PiperUnavailable,
+    ZeroTtsUnavailable,
     VoiceDownloadFailed,
+    InvalidVoicePack,
+    VoiceImportFailed,
 }
 
 #[derive(Debug, Serialize, thiserror::Error)]
@@ -313,19 +315,10 @@ pub struct Annotation {
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
-pub enum VoiceEngine {
-    System,
-    Piper,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
 pub struct SpeechVoice {
     pub id: String,
     pub name: String,
     pub language: String,
-    pub engine: VoiceEngine,
 }
 
 #[derive(Debug, Serialize)]
@@ -333,7 +326,7 @@ pub struct SpeechVoice {
 #[serde(rename_all = "camelCase")]
 pub struct VoiceLibrary {
     pub voices: Vec<SpeechVoice>,
-    pub vivos_downloadable: bool,
+    pub zero_tts_downloadable: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -342,7 +335,6 @@ pub struct VoiceLibrary {
 pub struct SpokenSentence {
     pub id: String,
     pub text: String,
-    pub language: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -368,6 +360,7 @@ pub struct SpeechOptions {
 pub enum SpeechControl {
     Pause,
     Resume,
+    Cancel,
     Stop,
 }
 
@@ -413,7 +406,6 @@ fn ipc_bindings_match_rust() {
         HighlightStyle::decl(&config),
         AnnotationDraft::decl(&config),
         Annotation::decl(&config),
-        VoiceEngine::decl(&config),
         SpeechVoice::decl(&config),
         VoiceLibrary::decl(&config),
         SpokenSentence::decl(&config),

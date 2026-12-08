@@ -61,8 +61,14 @@ fn integer(number: &str) -> String {
 }
 
 fn number(value: &str) -> String {
-    let (whole, fraction) = if let Some(parts) = value.split_once(',') {
-        (parts.0, Some(parts.1))
+    let (whole, fraction) = if let Some((whole, fraction)) = value.rsplit_once(',')
+        && !fraction.contains('.')
+    {
+        (whole, Some(fraction))
+    } else if value.contains(',')
+        && let Some((whole, fraction)) = value.rsplit_once('.')
+    {
+        (whole, Some(fraction))
     } else if let Some((whole, fraction)) = value.split_once('.')
         && !value.split('.').skip(1).all(|group| group.len() == 3)
     {
@@ -70,7 +76,7 @@ fn number(value: &str) -> String {
     } else {
         (value, None)
     };
-    let mut spoken = integer(&whole.replace('.', ""));
+    let mut spoken = integer(&whole.replace(['.', ',', '\u{00a0}', '\u{2009}', '\u{202f}'], ""));
     if let Some(fraction) = fraction {
         spoken.push_str(" phẩy ");
         spoken.push_str(&digit_words(&fraction.replace(['.', ','], "")));
@@ -119,36 +125,99 @@ fn roman(value: &str) -> Option<u32> {
 }
 
 static DATES: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\b([0-9]{1,2})[/.-]([0-9]{1,2})[/.-]([0-9]{4})\b").unwrap());
+    LazyLock::new(|| Regex::new(r"\b([0-9]{1,2})([/.-])([0-9]{1,2})([/.-])([0-9]{4})\b").unwrap());
+static ISO_DATES: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\b([0-9]{4})-([0-9]{2})-([0-9]{2})\b").unwrap());
+static SHORT_DATES: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(ngày|hôm)\s+([0-9]{1,2})/([0-9]{1,2})\b(?:/([0-9]+))?").unwrap()
+});
+static CLOCK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b([01]?[0-9]|2[0-3])[:h]([0-5][0-9])(?::([0-5][0-9]))?\b").unwrap()
+});
+static YEAR: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\b(năm)\s+(20[0-9]{2})\b").unwrap());
 static CHAPTERS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\b(chương|phần|tập|quyển|thế kỷ|mục)\s+([IVXLCDM]{1,12})\b").unwrap()
 });
 static ABBREVIATIONS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\b(pgs\.\s*ts|gs\.\s*ts|pgs|ths|ts|bs|tp)\.").unwrap());
+    LazyLock::new(|| Regex::new(r"(?i)\b(pgs\.\s*ts|gs\.\s*ts|pgs|gs|ths|ts|bs|tp)\.").unwrap());
+static NUMERIC_RANGE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b([0-9]+(?:[.,][0-9]+)*)[ \t]*[-–—][ \t]*([0-9]+(?:[.,][0-9]+)*)\b").unwrap()
+});
 static NUMBERS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)([-−])?\b([0-9]+(?:[.,][0-9]+)*)(?:[ \t]*(%|₫|m²|m³|(?:vnđ|vnd|usd|km|cm|mm|kg|mg|ml|°c|m|g|l|đ)\b))?").unwrap()
+    Regex::new(r"(?i)([-−])?\b([0-9]{1,3}(?:,[0-9]{3})+\.[0-9]+|[0-9]{1,3}(?:[.\x{a0}\x{2009}\x{202f}][0-9]{3})+(?:,[0-9]+)?|[0-9]+(?:[.,][0-9]+)?)(?:[ \t\x{a0}\x{202f}]*(%|₫|m²|m³|(?:phần trăm|đồng|vnđ|vnd|usd|km|cm|mm|kg|mg|ml|°c|m|g|l|đ)\b))?").unwrap()
 });
 
-pub fn vietnamese(text: &str) -> String {
-    let text: String = text.nfc().filter(|&character| character != '\0').collect();
-    let text = DATES.replace_all(&text, |c: &Captures<'_>| {
-        let day: u8 = c[1].parse().unwrap_or_default();
-        let month: u8 = c[2].parse().unwrap_or_default();
-        if (1..=31).contains(&day) && (1..=12).contains(&month) {
-            format!(
-                "{} tháng {} năm {}",
-                integer(&c[1]),
-                integer(&c[2]),
-                integer(&c[3])
-            )
-        } else {
-            c[0].to_owned()
+pub(super) const SPOKEN_SPACE: char = '\u{202f}';
+
+// Keep the words of an expanded number together during sentence recovery.
+fn protect(text: String) -> String {
+    text.replace(' ', "\u{202f}")
+}
+
+fn spoken_year(year: &str) -> String {
+    match year.parse::<u32>() {
+        Ok(number @ 2001..=2099) => {
+            format!("hai nghìn {}", integer(&(number - 2000).to_string()))
         }
+        _ => integer(year),
+    }
+}
+
+fn calendar_date(day: &str, month: &str, year: Option<&str>) -> Option<String> {
+    let day_number: u8 = day.parse().ok()?;
+    let month_number: u8 = month.parse().ok()?;
+    let year_number = year.and_then(|value| value.parse::<u32>().ok());
+    let max_day = match month_number {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if year_number.is_none_or(|y| y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)) => 29,
+        2 => 28,
+        _ => return None,
+    };
+    if day_number == 0 || day_number > max_day {
+        return None;
+    }
+    let mut date = protect(format!("{} tháng {}", integer(day), integer(month)));
+    if let Some(year) = year {
+        date.push_str(", ");
+        date.push_str(&protect(format!("năm {}", spoken_year(year))));
+    }
+    Some(date)
+}
+
+pub(super) fn vietnamese(text: &str) -> String {
+    let text: String = text.nfc().filter(|&character| character != '\0').collect();
+    let text = ISO_DATES.replace_all(&text, |c: &Captures<'_>| {
+        calendar_date(&c[3], &c[2], Some(&c[1])).unwrap_or_else(|| c[0].to_owned())
+    });
+    let text = DATES.replace_all(&text, |c: &Captures<'_>| {
+        if c[2] == c[4]
+            && let Some(date) = calendar_date(&c[1], &c[3], Some(&c[5]))
+        {
+            return date;
+        }
+        c[0].to_owned()
+    });
+    let text = SHORT_DATES.replace_all(&text, |c: &Captures<'_>| {
+        if c.get(4).is_none()
+            && let Some(date) = calendar_date(&c[2], &c[3], None)
+        {
+            return format!("{} {date}", &c[1]);
+        }
+        c[0].to_owned()
+    });
+    let text = CLOCK.replace_all(&text, |c: &Captures<'_>| {
+        let mut clock = format!("{} giờ {} phút", integer(&c[1]), integer(&c[2]));
+        if let Some(second) = c.get(3) {
+            clock.push_str(&format!(" {} giây", integer(second.as_str())));
+        }
+        protect(clock)
     });
     let text = CHAPTERS.replace_all(&text, |c: &Captures<'_>| {
         roman(&c[2]).map_or_else(
             || c[0].to_owned(),
-            |value| format!("{} {}", &c[1], integer(&value.to_string())),
+            |value| protect(format!("{} {}", &c[1], integer(&value.to_string()))),
         )
     });
     let text = ABBREVIATIONS.replace_all(&text, |c: &Captures<'_>| {
@@ -157,11 +226,16 @@ pub fn vietnamese(text: &str) -> String {
             "pgs.ts" => "phó giáo sư tiến sĩ",
             "gs.ts" => "giáo sư tiến sĩ",
             "pgs" => "phó giáo sư",
+            "gs" => "giáo sư",
             "ths" => "thạc sĩ",
             "ts" => "tiến sĩ",
             "bs" => "bác sĩ",
             _ => "thành phố",
         }
+    });
+    let text = NUMERIC_RANGE.replace_all(&text, "$1 đến $2");
+    let text = YEAR.replace_all(&text, |c: &Captures<'_>| {
+        protect(format!("{} {}", &c[1], spoken_year(&c[2])))
     });
     NUMBERS
         .replace_all(&text, |c: &Captures<'_>| {
@@ -169,8 +243,8 @@ pub fn vietnamese(text: &str) -> String {
             let unit = c
                 .get(3)
                 .map_or("", |unit| match unit.as_str().to_lowercase().as_str() {
-                    "%" => " phần trăm",
-                    "₫" | "đ" | "vnđ" | "vnd" => " đồng",
+                    "%" | "phần trăm" => " phần trăm",
+                    "₫" | "đ" | "đồng" | "vnđ" | "vnd" => " đồng",
                     "usd" => " đô la Mỹ",
                     "km" => " ki lô mét",
                     "cm" => " xen ti mét",
@@ -186,14 +260,16 @@ pub fn vietnamese(text: &str) -> String {
                     "°c" => " độ xê",
                     _ => "",
                 });
-            format!("{sign}{}{unit}", number(&c[2]))
+            protect(format!("{sign}{}{unit}", number(&c[2])))
         })
         .into_owned()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::vietnamese;
+    fn vietnamese(text: &str) -> String {
+        super::vietnamese(text).replace(super::SPOKEN_SPACE, " ")
+    }
 
     #[test]
     fn reads_vietnamese_number_inflections() {
@@ -203,7 +279,7 @@ mod tests {
         );
         assert_eq!(
             vietnamese("Năm 2026; -2,05 kg"),
-            "Năm hai nghìn không trăm hai mươi sáu; âm hai phẩy không năm ki lô gam"
+            "Năm hai nghìn hai mươi sáu; âm hai phẩy không năm ki lô gam"
         );
     }
 
@@ -211,9 +287,29 @@ mod tests {
     fn reads_dates_prices_and_percentages() {
         assert_eq!(
             vietnamese("Ngày 15/03/2026, giá 50.000đ, giảm 20%."),
-            "Ngày mười lăm tháng ba năm hai nghìn không trăm hai mươi sáu, giá năm mươi nghìn đồng, giảm hai mươi phần trăm."
+            "Ngày mười lăm tháng ba, năm hai nghìn hai mươi sáu, giá năm mươi nghìn đồng, giảm hai mươi phần trăm."
         );
         assert_eq!(vietnamese("3 m² và 5 km"), "ba mét vuông và năm ki lô mét");
+    }
+
+    #[test]
+    fn reads_iso_dates_short_dates_and_clock_times() {
+        assert_eq!(
+            vietnamese("Hẹn ngày 2026-03-15 lúc 07:05:09, rồi ngày 2/9."),
+            "Hẹn ngày mười lăm tháng ba, năm hai nghìn hai mươi sáu lúc bảy giờ năm phút chín giây, rồi ngày hai tháng chín."
+        );
+        assert_eq!(
+            vietnamese("Hẹn ngày 15.03.2026 lúc 7h05."),
+            "Hẹn ngày mười lăm tháng ba, năm hai nghìn hai mươi sáu lúc bảy giờ năm phút."
+        );
+    }
+
+    #[test]
+    fn reads_grouped_amounts_decimals_and_ranges_without_changing_values() {
+        assert_eq!(
+            vietnamese("1\u{202f}250\u{202f}000 đồng, 1.250,50 USD, 1,250.50 USD, từ 5–7 km."),
+            "một triệu hai trăm năm mươi nghìn đồng, một nghìn hai trăm năm mươi phẩy năm không đô la Mỹ, một nghìn hai trăm năm mươi phẩy năm không đô la Mỹ, từ năm đến bảy ki lô mét."
+        );
     }
 
     #[test]

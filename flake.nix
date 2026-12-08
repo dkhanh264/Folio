@@ -19,20 +19,22 @@
           rust = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
           rustPlatform = pkgs.makeRustPlatform { cargo = rust; rustc = rust; };
           pnpm = pkgs.callPackage ./nix/pnpm.nix { nodejs = pkgs.nodejs_22; };
+          zeroTts = pkgs.callPackage ./nix/zero-tts.nix { };
           libraries = with pkgs; [
             openssl webkitgtk_4_1 gtk3 libsoup_3 glib glib-networking cairo pango
             gdk-pixbuf librsvg libayatana-appindicator gsettings-desktop-schemas
+            SDL2 sonic
           ];
         in {
           package = pkgs.callPackage ./nix/package.nix {
-            inherit pnpm rustPlatform libraries;
+            inherit pnpm rustPlatform libraries zeroTts;
             nodejs = pkgs.nodejs_22;
           };
           shell = pkgs.mkShell {
             nativeBuildInputs = [ rust pnpm pkgs.nodejs_22 pkgs.pkg-config ];
-            buildInputs = libraries ++ (with pkgs; [
-              alsa-lib libpulseaudio pipewire speechd onnxruntime sherpa-onnx
-            ]);
+            buildInputs = libraries;
+            FOLIO_ZERO_TTS_RUNTIME = "${zeroTts}/share/folio/zero-tts";
+            FOLIO_CURL = "${pkgs.curl}/bin/curl";
 
             shellHook = ''
               export XDG_DATA_DIRS="$GSETTINGS_SCHEMAS_PATH''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
