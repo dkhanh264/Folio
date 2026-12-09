@@ -1,5 +1,5 @@
 { lib, fetchurl, writeText, rustPlatform, nodejs, pnpm, pkg-config, wrapGAppsHook3
-, writableTmpDirAsHomeHook, libraries }:
+, writableTmpDirAsHomeHook, libraries, zeroTts, curl }:
 
 let
   lock = builtins.readFile ../pnpm-lock.yaml;
@@ -33,7 +33,7 @@ rustPlatform.buildRustPackage {
   version = (builtins.fromJSON (builtins.readFile ../package.json)).version;
   src = lib.cleanSourceWith {
     src = lib.cleanSource ../.;
-    filter = path: _: !builtins.elem (baseNameOf path) [ "dist" "node_modules" "target" "result" "gen" ];
+    filter = path: _: !builtins.elem (baseNameOf path) [ "dist" "node_modules" "target" "result" "gen" "neural-assets" ];
   };
 
   cargoRoot = "src-tauri";
@@ -42,6 +42,8 @@ rustPlatform.buildRustPackage {
   buildFeatures = [ "tauri/custom-protocol" ];
   nativeBuildInputs = [ nodejs pnpm pkg-config wrapGAppsHook3 writableTmpDirAsHomeHook ];
   buildInputs = libraries;
+  FOLIO_ZERO_TTS_RUNTIME = "${zeroTts}/share/folio/zero-tts";
+  FOLIO_CURL = "${curl}/bin/curl";
 
   preConfigure = ''
     cp ${offlineLock} pnpm-lock.yaml

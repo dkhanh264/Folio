@@ -1,5 +1,11 @@
-import { useId, useState } from 'react'
+import { type CSSProperties, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import {
+  CloseIcon,
+  CopyIcon,
+  HeadphonesIcon,
+  NoteIcon,
+} from '../components/Icons'
 import { Modal } from '../LibraryDialogs'
 import type { Annotation, HighlightStyle } from '../ipc.generated'
 import {
@@ -36,45 +42,55 @@ export function SelectionTools({
         if (event.key === 'Escape') dismiss()
       }}
     >
-      {highlightStyles.map((color) => (
-        <button
-          className="button reader-mark-style"
-          type="button"
-          key={color}
-          title={t(`reader.${color}`)}
-          aria-label={t(`reader.${color}`)}
-          disabled={disabled}
-          onClick={() => highlight(color)}
-        >
-          {color === 'underline' ? (
-            <u aria-hidden="true">A</u>
-          ) : (
-            <span style={{ background: highlightColors[color] }} />
-          )}
-        </button>
-      ))}
+      <div className="selection-swatches">
+        {highlightStyles.map((color) => (
+          <button
+            className="reader-mark-style"
+            type="button"
+            key={color}
+            title={t(`reader.${color}`)}
+            aria-label={t(`reader.${color}`)}
+            disabled={disabled}
+            onClick={() => highlight(color)}
+          >
+            {color === 'underline' ? (
+              <u aria-hidden="true">A</u>
+            ) : (
+              <span
+                aria-hidden="true"
+                style={{ background: highlightColors[color] }}
+              />
+            )}
+          </button>
+        ))}
+      </div>
+      <span className="selection-divider" aria-hidden="true" />
       <button
-        className="button"
+        className="selection-action"
         type="button"
         disabled={disabled}
         onClick={note}
       >
-        {t('reader.addNote')}
+        <NoteIcon size={15} />
+        <span>{t('reader.addNote')}</span>
       </button>
-      <button className="button" type="button" onClick={copy}>
-        {t('reader.copyText')}
+      <button className="selection-action" type="button" onClick={copy}>
+        <CopyIcon size={15} />
+        <span>{t('reader.copyText')}</span>
       </button>
-      <button className="button" type="button" onClick={readFromHere}>
-        {t('speech.readFromHere')}
+      <button className="selection-action" type="button" onClick={readFromHere}>
+        <HeadphonesIcon size={15} />
+        <span>{t('speech.readFromHere')}</span>
       </button>
+      <span className="selection-divider" aria-hidden="true" />
       <button
-        className="button reader-mark-style"
+        className="icon-button"
         type="button"
         onClick={dismiss}
         aria-label={t('close')}
         title={t('close')}
       >
-        ×
+        <CloseIcon size={15} />
       </button>
     </div>
   )
@@ -98,18 +114,31 @@ export function AnnotationList({
   return (
     <ul className="reader-annotations">
       {items.map((item) => (
-        <li key={item.id}>
+        <li
+          key={item.id}
+          className="reader-annotation-card"
+          style={
+            item.color && item.color !== 'underline'
+              ? ({
+                  '--mark-color': highlightColors[item.color],
+                } as CSSProperties)
+              : undefined
+          }
+        >
           <button
             className="reader-annotation-entry"
             type="button"
             onClick={() => jump(item.cfi)}
           >
-            <strong>
+            <span className="reader-annotation-meta">
               {item.color && item.color !== 'underline' && (
-                <span style={{ background: highlightColors[item.color] }} />
+                <span
+                  aria-hidden="true"
+                  style={{ background: highlightColors[item.color] }}
+                />
               )}
               {t(`reader.${item.color ?? item.kind}`)}
-            </strong>
+            </span>
             {item.text && <q>{item.text}</q>}
             {item.note && <span className="reader-note-text">{item.note}</span>}
           </button>
@@ -184,7 +213,7 @@ export function NoteEditor({
         {feedback && <p role="alert">{t(feedback)}</p>}
         <div className="dialog-actions">
           <button
-            className="button"
+            className="button ghost"
             type="button"
             onClick={close}
             disabled={busy}

@@ -1,0 +1,394 @@
+"""Private stdin/stdout adapter for Folio's embedded ZeroTTS runtime."""
+
+import io
+import json
+import os
+import queue
+import re
+import sys
+import threading
+import wave
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
+from pathlib import Path
+
+GRAPHS = ("text_encoder.onnx", "prefix_step.onnx", "local_frame_decode.onnx")
+MAX_WAVE_BYTES = 16 * 1024 * 1024
+MAX_REQUEST_BYTES = 512 * 1024
+SENTENCE_PAUSE_MS = 130
+TOKEN_LIMIT = 512  # BPEProcessor truncates after this many body tokens.
+
+
+def quantize(model_dir):
+    # As in ZeroWeight AI's MIT-licensed quantize_onnx_int8.py, fold
+    # Identity nodes first so ORT can recognize constant MatMul inputs.
+    import onnxruntime as ort
+    from onnxruntime.quantization import QuantType, quantize_dynamic
+
+    for name in GRAPHS:
+        graph = model_dir / "onnx" / name
+        folded = graph.with_suffix(".folded")
+        quantized = graph.with_suffix(".int8")
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 4
+        options.inter_op_num_threads = 1
+        options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
+        options.optimized_model_filepath = str(folded)
+        ort.InferenceSession(str(graph), options, providers=["CPUExecutionProvider"])
+        try:
+            quantize_dynamic(
+                str(folded), str(quantized), weight_type=QuantType.QInt8,
+                op_types_to_quantize=["MatMul"],
+            )
+            quantized.replace(graph)
+        finally:
+            folded.unlink(missing_ok=True)
+            quantized.unlink(missing_ok=True)
+
+
+def read_requests(requests, cancelled):
+    try:
+        while line := sys.stdin.buffer.readline(MAX_REQUEST_BYTES + 1):
+            if len(line) > MAX_REQUEST_BYTES:
+                raise ValueError("ZeroTTS request is too large")
+            message = json.loads(line)
+            if message["type"] == "cancel":
+                cancelled.set()
+            else:
+                cancelled.clear()
+                requests.put(message)
+    finally:
+        cancelled.set()
+        requests.put(None)
+
+
+def shorten_long_silences(samples, rate):
+    import numpy as np
+
+    # Look for sustained near-silence in 10 ms windows. Keep short pauses and
+    # the edges of longer ones, including the releases and breaths around them.
+    window = rate // 100
+    span = len(samples) // window * window
+    quiet = np.max(np.abs(samples[:span].reshape(-1, window)), axis=1) < 0.003
+    edges = np.flatnonzero(np.diff(np.r_[False, quiet, False])) * window
+    pieces = []
+    cursor = 0
+    for start, end in zip(edges[::2], edges[1::2]):
+        if end - start >= 30 * window:
+            pieces.append(samples[cursor:start + 7 * window])
+            cursor = end - 7 * window
+    return np.concatenate([*pieces, samples[cursor:]]) if pieces else samples
+
+
+class IncompleteSpeech(ValueError):
+    pass
+
+
+class PhraseLimit(IncompleteSpeech):
+    pass
+
+
+def synthesize_phrase(model, voice, text, cancelled, seed):
+    import numpy as np
+
+    rate = model.sample_rate
+    words = sum(any(ch.isalnum() for ch in word) for word in text.split())
+    # Bound a repetition loop while allowing much slower speech than usual.
+    frame_budget = min(400, max(48, int((words / 2.2 + 2.4) * model.frame_rate)))
+    if cancelled.is_set():
+        raise InterruptedError("ZeroTTS request cancelled")
+    np.random.seed(seed)
+    # Playback receives a complete, checked sentence. On Linux, larger
+    # blocks amortize the codec's per-call cost without delaying playback.
+    block_frames = 48 if sys.platform == "linux" else 16
+    stream = model.synthesize_stream(
+        text.replace(";", ","), voice=voice, cfg_scale=2.0, audio_temperature=0.60,
+        eoa_extra_frames=2, first_chunk_frames=block_frames, max_chunk_frames=max(32, block_frames),
+        max_frames=frame_budget,
+    )
+    chunks = []
+    try:
+        for chunk in stream:
+            if cancelled.is_set():
+                raise InterruptedError("ZeroTTS request cancelled")
+            samples = np.asarray(chunk, dtype=np.float32).reshape(-1)
+            if not np.isfinite(samples).all():
+                raise IncompleteSpeech("ZeroTTS produced invalid samples")
+            chunks.append(samples)
+    finally:
+        stream.close()
+    if not chunks:
+        raise IncompleteSpeech("ZeroTTS produced an empty phrase")
+    samples = np.concatenate(chunks)
+    if samples.size >= round(frame_budget * rate / model.frame_rate):
+        raise PhraseLimit("ZeroTTS reached its phrase limit before stopping")
+    audible = np.flatnonzero(np.abs(samples) >= 0.002)
+    if not audible.size:
+        raise IncompleteSpeech("ZeroTTS produced a silent phrase")
+    spoken = shorten_long_silences(samples[audible[0]:audible[-1] + 1], rate)
+    # This is a conservative check for a premature end, not word recognition.
+    if spoken.size < rate * max(0.20, words / 9.0):
+        raise IncompleteSpeech("ZeroTTS stopped early")
+    # Keep quiet speech at both boundaries, including final consonants.
+    head = samples[max(0, audible[0] - rate * 25 // 1000):audible[0]]
+    tail = samples[audible[-1] + 1:audible[-1] + 1 + rate * 45 // 1000]
+    return np.concatenate((head, spoken, tail))
+
+
+def render_parts(model, voice, text, cancelled):
+    if cancelled.is_set():
+        raise InterruptedError("ZeroTTS request cancelled")
+    if len(model.tokenizer.encode_body(text.replace(";", ","))) > TOKEN_LIMIT:
+        failure = PhraseLimit("Sentence exceeds the ZeroTTS input limit")
+    else:
+        for seed in (182, 43):
+            try:
+                samples = synthesize_phrase(model, voice, text, cancelled, seed)
+            except PhraseLimit as error:
+                failure = error
+                break
+            except IncompleteSpeech as error:
+                failure = error
+            else:
+                yield samples
+                return
+
+    parts = split_sentence(text, allow_word_break=isinstance(failure, PhraseLimit))
+    if not parts:
+        raise failure
+    for part in parts:
+        yield from render_parts(model, voice, part, cancelled)
+
+
+def split_sentence(text, allow_word_break=False):
+    # Preserve the no-break spaces inserted in dates, times and numbers.
+    words = text.split(" ")
+    middle = len(words) / 2
+    margin = max(1, len(words) // 4)
+    bounds = range(margin, len(words) - margin + 1)
+    punctuation = [i for i in bounds if words[i - 1].endswith((",", ";", ":", "—"))]
+    choices = punctuation or (bounds if allow_word_break else ())
+    cut = min(choices, key=lambda i: abs(i - middle), default=None)
+    return [" ".join(words[:cut]), " ".join(words[cut:])] if cut is not None else []
+
+
+def repair_ending(model, voice, text, samples, alignment, cancelled):
+    import numpy as np
+    from vi_alignment import word_matches
+
+    words = text.split(" ")
+    marks = [i for i in range(len(words) // 2, len(words) - 4)
+             if words[i - 1].endswith((",", ";", ":", "—"))]
+    for mark in reversed(marks):
+        prefix = " ".join(words[:mark])
+        cut = alignment.quiet_cut(samples, model.sample_rate, len(word_matches(prefix)))
+        if cut is None:
+            continue
+        ending = synthesize_phrase(model, voice, " ".join(words[mark:]), cancelled, seed=43)
+        fade = min(model.sample_rate * 6 // 1000, cut, ending.size)
+        prefix_audio = samples[:cut].copy()
+        prefix_audio[-fade:] *= np.linspace(1, 0, fade)
+        ending[:fade] *= np.linspace(0, 1, fade)
+        return np.concatenate((prefix_audio, ending))
+
+    clauses = split_sentence(text)
+    if clauses:
+        return np.concatenate([part for clause in clauses
+                               for part in render_parts(model, voice, clause, cancelled)])
+    return synthesize_phrase(model, voice, text, cancelled, seed=43)
+
+
+def render(model, voice, text, cancelled, aligner=None, source=""):
+    import numpy as np
+
+    rate = model.sample_rate
+    parts = []
+    sample_count = 0
+    for part in render_parts(model, voice, text, cancelled):
+        sample_count += part.size
+        if (sample_count + rate * SENTENCE_PAUSE_MS // 1000) * 2 + 44 > MAX_WAVE_BYTES:
+            raise ValueError("ZeroTTS output is too long")
+        parts.append(part)
+    samples = np.concatenate(parts)
+    cues = []
+    if aligner is not None:
+        from vi_alignment import word_cues
+
+        alignment = aligner.analyze(text, samples, rate)
+        if alignment.needs_retry and not cancelled.is_set():
+            try:
+                retry = repair_ending(model, voice, text, samples, alignment, cancelled)
+                check = aligner.analyze(text, retry, rate)
+                if (check.tail_matches > alignment.tail_matches
+                        and len(check.pairs) >= len(alignment.pairs) - 2
+                        and (retry.size + rate * SENTENCE_PAUSE_MS // 1000) * 2 + 44 <= MAX_WAVE_BYTES):
+                    samples, alignment = retry, check
+            except IncompleteSpeech:
+                # Keep the already rendered sentence if a retry cannot improve it.
+                pass
+        cues = word_cues(source, alignment)
+    if cancelled.is_set():
+        raise InterruptedError("ZeroTTS request cancelled")
+    last = np.flatnonzero(np.abs(samples) >= 0.002)[-1]
+    padding = max(0, rate * SENTENCE_PAUSE_MS // 1000 - (samples.size - last - 1))
+    pcm = np.rint(np.clip(samples, -1, 1) * 32767).astype("<i2")
+    result = io.BytesIO()
+    with wave.open(result, "wb") as writer:
+        writer.setparams((1, 2, rate, 0, "NONE", "not compressed"))
+        writer.writeframesraw(pcm.tobytes())
+        writer.writeframesraw(bytes(padding * 2))
+    return (result.getvalue(), cues) if aligner is not None else result.getvalue()
+
+
+def load_model(model_dir):
+    import onnxruntime as ort
+    from zerotts import ZeroTTS
+
+    # The SDK creates separate sessions and does not expose their options.
+    # The graphs run in sequence. Bound active waiting between operators so idle
+    # graph threads yield without making short, repeated kernels pay every wakeup.
+    session_options = ort.SessionOptions
+    inference_session = ort.InferenceSession
+
+    with ThreadPoolExecutor(max_workers=3) as loader:
+        def stream_session(path, *args, **kwargs):
+            # Folio only uses the streaming codec. Load the independent graphs
+            # concurrently while the SDK prepares the tokenizer and voices.
+            graph = Path(path).name
+            if graph == "moss_audio_tokenizer_decode_full.onnx":
+                return None
+            # The SDK shares its options across graphs. Take a snapshot before
+            # setting graph-specific options or giving it to a loader thread.
+            defaults = kwargs["sess_options"]
+            options = session_options()
+            options.graph_optimization_level = defaults.graph_optimization_level
+            options.intra_op_num_threads = defaults.intra_op_num_threads
+            options.inter_op_num_threads = defaults.inter_op_num_threads
+            options.enable_cpu_mem_arena = False
+            if sys.platform == "linux":
+                # Reuse scratch buffers for the fixed-size local step. The
+                # prefix and codec graphs have varying shapes across sentences.
+                options.enable_cpu_mem_arena = graph == "local_frame_decode.onnx"
+                options.add_session_config_entry("session.intra_op.spin_duration_us", "2000")
+            else:
+                options.add_session_config_entry("session.intra_op.spin_duration_us", "300")
+            kwargs["sess_options"] = options
+            return loader.submit(inference_session, path, *args, **kwargs)
+
+        ort.InferenceSession = stream_session
+        try:
+            threads = min(4, len(os.sched_getaffinity(0))) if sys.platform == "linux" else 4
+            model = ZeroTTS(
+                model_dir,
+                intra_op_num_threads=threads,
+                codec_intra_op_num_threads=threads if sys.platform == "linux" else 1,
+                warmup=False,
+            )
+        finally:
+            ort.InferenceSession = inference_session
+        model.prefix_step_sess = model.prefix_step_sess.result()
+        model.local_frame_decode_sess = model.local_frame_decode_sess.result()
+        model.text_encoder_sess = model.text_encoder_sess.result()
+        model.codec._decode_step_sess = model.codec._decode_step_sess.result()
+    return model
+
+
+def prefer_playback_qos():
+    if sys.platform != "win32":
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    # The child has no window or audio endpoint of its own. Schedule its
+    # synthesis for interactive audio even when the parent is out of focus.
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.GetCurrentProcess.restype = wintypes.HANDLE
+    set_process_information = kernel.SetProcessInformation
+    set_process_information.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
+    process_power_throttling = 4
+    version, execution_speed = 1, 1
+    state = (wintypes.DWORD * 3)(version, execution_speed, 0)
+    set_process_information(kernel.GetCurrentProcess(), process_power_throttling,
+                            ctypes.byref(state), ctypes.sizeof(state))
+
+
+def serve(model_dir, imported_voices, wait_for_verification=False):
+    output = sys.stdout.buffer
+    sys.stdout = sys.stderr
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    os.environ["ZEROTTS_VOICES_HOME"] = str(model_dir / "local-presets-disabled")
+
+    def reply(kind, payload=b"", detail=None, words=None):
+        header = {"type": kind, "bytes": len(payload), "error": detail, "words": words}
+        output.write(json.dumps(header).encode("ascii") + b"\n")
+        output.write(payload)
+        output.flush()
+
+    try:
+        prefer_playback_qos()
+        import numpy as np
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from vi_alignment import VietnameseAlignment
+
+        with ThreadPoolExecutor(max_workers=1) as loader:
+            alignment = loader.submit(VietnameseAlignment)
+            # Only the bundled aligner starts before the parent has checked
+            # the installed ZeroTTS assets.
+            if wait_for_verification and sys.stdin.buffer.readline(8) != b"load\n":
+                return
+            model = load_model(model_dir)
+            aligner = alignment.result()
+        presets = {name: None for name in model.list_voices()}
+    except Exception as error:
+        reply("error", detail=str(error))
+        return
+
+    @lru_cache(maxsize=8)
+    def imported_voice(name):
+        path = imported_voices / name / "voice.npy"
+        emb = np.load(path, allow_pickle=False, max_header_size=4096)
+        if emb.shape != (1, model.n_voice_queries, model.d_model) or emb.dtype != np.float32:
+            raise ValueError("Imported voice is incompatible with this ZeroTTS model")
+        return emb
+
+    requests = queue.Queue()
+    cancelled = threading.Event()
+    threading.Thread(target=read_requests, args=(requests, cancelled), daemon=True).start()
+    reply("ready")
+    while (request := requests.get()) is not None:
+        try:
+            name = request["voice"]
+            if name in presets:
+                if presets[name] is None:
+                    presets[name] = model.load_voice(name)
+                voice = presets[name]
+            elif re.fullmatch(r"custom-[0-9a-f]{64}", name):
+                voice = imported_voice(name)
+            else:
+                raise ValueError("Unknown ZeroTTS preset")
+            audio, words = render(
+                model, voice, request["sentence"], cancelled, aligner, request["source"],
+            )
+            reply("wave", audio, words=words)
+        except Exception as error:
+            reply("error", detail=str(error))
+
+
+if __name__ == "__main__":
+    mode, folder, *arguments = sys.argv[1:]
+    if mode == "quantize":
+        quantize(Path(folder))
+    elif mode == "import-voice":
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from voice_import import run_import
+
+        run_import(Path(folder), *(Path(argument) for argument in arguments))
+    elif mode == "serve":
+        try:
+            serve(Path(folder), Path(arguments[0]), "--verify-pack" in arguments[1:])
+        except OSError as error:
+            # The parent can close the stdout pipe during a cancelled utterance.
+            if error.errno not in (22, 32):
+                raise
+    else:
+        raise ValueError("Unknown ZeroTTS mode")

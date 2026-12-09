@@ -1,0 +1,13 @@
+{
+  "build": {
+    "features": ["native-zerotts"]
+  },
+  "bundle": {
+    "iOS": {
+      "frameworks": ["AVFoundation", "CoreML", "sherpa-onnx.xcframework"]
+    },
+    "resources": {
+      "neural-assets/ios/zero-tts/": "zero-tts/"
+    }
+  }
+}

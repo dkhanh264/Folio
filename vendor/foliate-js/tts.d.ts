@@ -1,5 +1,10 @@
 import type { TextWalker } from './text-walker.js'
 
+export function prepareSentenceBoundaries(
+  text: string,
+  language: string,
+): string
+
 export function sentenceRanges(
   doc: Document,
   walker: TextWalker,

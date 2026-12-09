@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TocItem } from '../../vendor/foliate-js/epub.js'
 import type {
@@ -15,6 +16,34 @@ const themes: ReaderTheme[] = [
   'dark',
   'black',
 ]
+
+const themeSwatches: Readonly<Record<ReaderTheme, CSSProperties>> = {
+  system: {
+    background: 'linear-gradient(135deg, #ffffff 50%, #161618 50%)',
+    borderColor: '#a1a1aa',
+  },
+  light: {
+    background: '#ffffff',
+    borderColor: '#d4d4dc',
+  },
+  sepia: {
+    background: '#f6efe2',
+    borderColor: '#d6c5aa',
+  },
+  gray: {
+    background: '#e6e7e9',
+    borderColor: '#b8bcc4',
+  },
+  dark: {
+    background: '#161618',
+    borderColor: '#3f3f46',
+  },
+  black: {
+    background: '#050506',
+    borderColor: '#27272a',
+  },
+}
+
 const fonts: Readonly<Record<Exclude<ReaderFont, 'original'>, string>> = {
   literata: 'Literata',
   notoSerif: 'Noto Serif',
@@ -33,25 +62,55 @@ export function ReaderSettingsPanel({
   const { t } = useTranslation()
   return (
     <div className="reader-options">
-      <label>
-        {t('reader.theme')}
-        <select
+      <div className="option-group">
+        <span className="option-label">{t('reader.theme')}</span>
+        <div
+          className="theme-swatches"
+          role="group"
           aria-label={t('reader.theme')}
-          value={settings.theme}
-          onChange={(event) => {
-            const theme = themes.find((value) => value === event.target.value)
-            if (theme) change({ ...settings, theme })
-          }}
         >
           {themes.map((theme) => (
-            <option key={theme} value={theme}>
-              {t(`reader.${theme}`)}
-            </option>
+            <button
+              key={theme}
+              type="button"
+              className="theme-swatch"
+              aria-pressed={settings.theme === theme}
+              onClick={() => change({ ...settings, theme })}
+            >
+              <span
+                className="theme-swatch-dot"
+                aria-hidden="true"
+                style={themeSwatches[theme]}
+              />
+              <span>{t(`reader.${theme}`)}</span>
+            </button>
           ))}
-        </select>
-      </label>
-      <label>
-        {t('reader.font')}
+        </div>
+      </div>
+
+      <div className="option-group">
+        <span className="option-label">{t('reader.layout')}</span>
+        <div
+          className="segmented-control"
+          role="group"
+          aria-label={t('reader.layout')}
+        >
+          {flows.map((flow) => (
+            <button
+              key={flow}
+              type="button"
+              className="segmented-option"
+              aria-pressed={settings.flow === flow}
+              onClick={() => change({ ...settings, flow })}
+            >
+              {t(`reader.${flow}`)}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <label className="option-group">
+        <span className="option-label">{t('reader.font')}</span>
         <select
           aria-label={t('reader.font')}
           value={settings.font}
@@ -69,100 +128,94 @@ export function ReaderSettingsPanel({
           ))}
         </select>
       </label>
-      <label>
-        {t('reader.layout')}
-        <select
-          aria-label={t('reader.layout')}
-          value={settings.flow}
-          onChange={(event) => {
-            const flow = flows.find((value) => value === event.target.value)
-            if (flow) change({ ...settings, flow })
-          }}
-        >
-          {flows.map((flow) => (
-            <option key={flow} value={flow}>
-              {t(`reader.${flow}`)}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        <span>
-          {t('reader.size')} <output>{settings.fontSize}</output>
-        </span>
-        <input
-          aria-label={t('reader.size')}
-          type="range"
-          min="12"
-          max="42"
-          value={settings.fontSize}
-          onChange={(event) =>
-            change({ ...settings, fontSize: event.target.valueAsNumber })
-          }
-        />
-      </label>
-      <label>
-        <span>
-          {t('reader.lineHeight')}{' '}
-          <output>{settings.lineHeight.toFixed(2)}</output>
-        </span>
-        <input
-          aria-label={t('reader.lineHeight')}
-          type="range"
-          min="1.2"
-          max="2.2"
-          step="0.05"
-          value={settings.lineHeight}
-          onChange={(event) =>
-            change({ ...settings, lineHeight: event.target.valueAsNumber })
-          }
-        />
-      </label>
-      <label>
-        <span>
-          {t('reader.margin')} <output>{settings.margin}</output>
-        </span>
-        <input
-          aria-label={t('reader.margin')}
-          type="range"
-          min="10"
-          max="64"
-          value={settings.margin}
-          onChange={(event) =>
-            change({ ...settings, margin: event.target.valueAsNumber })
-          }
-        />
-      </label>
-      <label className="reader-checkbox">
-        <input
-          type="checkbox"
-          checked={settings.justify}
-          onChange={(event) =>
-            change({ ...settings, justify: event.target.checked })
-          }
-        />
-        {t('reader.justify')}
-      </label>
-      <label className="reader-checkbox">
-        <input
-          type="checkbox"
-          checked={settings.hyphenate}
-          onChange={(event) =>
-            change({ ...settings, hyphenate: event.target.checked })
-          }
-        />
-        {t('reader.hyphenate')}
-      </label>
-      <label className="reader-checkbox">
-        <input
-          type="checkbox"
-          checked={settings.animate}
-          onChange={(event) =>
-            change({ ...settings, animate: event.target.checked })
-          }
-        />
-        {t('reader.animate')}
-      </label>
+
+      <div className="option-group">
+        <label className="range-field">
+          <span className="range-header">
+            <span>{t('reader.size')}</span>
+            <output>{settings.fontSize}</output>
+          </span>
+          <input
+            aria-label={t('reader.size')}
+            type="range"
+            min="12"
+            max="42"
+            value={settings.fontSize}
+            onChange={(event) =>
+              change({ ...settings, fontSize: event.target.valueAsNumber })
+            }
+          />
+        </label>
+        <label className="range-field">
+          <span className="range-header">
+            <span>{t('reader.lineHeight')}</span>
+            <output>{settings.lineHeight.toFixed(2)}</output>
+          </span>
+          <input
+            aria-label={t('reader.lineHeight')}
+            type="range"
+            min="1.2"
+            max="2.2"
+            step="0.05"
+            value={settings.lineHeight}
+            onChange={(event) =>
+              change({ ...settings, lineHeight: event.target.valueAsNumber })
+            }
+          />
+        </label>
+        <label className="range-field">
+          <span className="range-header">
+            <span>{t('reader.margin')}</span>
+            <output>{settings.margin}</output>
+          </span>
+          <input
+            aria-label={t('reader.margin')}
+            type="range"
+            min="10"
+            max="64"
+            value={settings.margin}
+            onChange={(event) =>
+              change({ ...settings, margin: event.target.valueAsNumber })
+            }
+          />
+        </label>
+      </div>
+
+      <div className="option-group">
+        <label className="reader-toggle">
+          <span>{t('reader.justify')}</span>
+          <input
+            type="checkbox"
+            checked={settings.justify}
+            onChange={(event) =>
+              change({ ...settings, justify: event.target.checked })
+            }
+          />
+          <span className="toggle-track" aria-hidden="true" />
+        </label>
+        <label className="reader-toggle">
+          <span>{t('reader.hyphenate')}</span>
+          <input
+            type="checkbox"
+            checked={settings.hyphenate}
+            onChange={(event) =>
+              change({ ...settings, hyphenate: event.target.checked })
+            }
+          />
+          <span className="toggle-track" aria-hidden="true" />
+        </label>
+        <label className="reader-toggle">
+          <span>{t('reader.animate')}</span>
+          <input
+            type="checkbox"
+            checked={settings.animate}
+            onChange={(event) =>
+              change({ ...settings, animate: event.target.checked })
+            }
+          />
+          <span className="toggle-track" aria-hidden="true" />
+        </label>
+      </div>
     </div>
   )
 }

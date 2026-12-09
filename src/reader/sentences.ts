@@ -1,5 +1,9 @@
 import { collapse, compare } from '../../vendor/foliate-js/epubcfi.js'
-import { textWalker } from '../../vendor/foliate-js/text-walker.js'
+import { loadSectionFrame } from '../../vendor/foliate-js/section-frame.js'
+import {
+  speechNodeText,
+  textWalker,
+} from '../../vendor/foliate-js/text-walker.js'
 import type { sentenceRanges } from '../../vendor/foliate-js/tts.js'
 import type { View } from '../../vendor/foliate-js/view.js'
 import type { SpokenSentence } from '../ipc.generated'
@@ -59,7 +63,7 @@ function filterFor(doc: Document) {
         ? (node as Element)
         : node.parentElement
     if (element && hidden(element)) return NodeFilter.FILTER_REJECT
-    return node.nodeType === Node.ELEMENT_NODE
+    return node.nodeType === Node.ELEMENT_NODE && element?.localName !== 'br'
       ? NodeFilter.FILTER_SKIP
       : NodeFilter.FILTER_ACCEPT
   }
@@ -79,7 +83,6 @@ function collect(
     sentences.push({
       id: view.getCFI(index, entry.range),
       text,
-      language: entry.language,
       paragraph: entry.paragraph,
       chapter: view.getProgressOf(index, entry.range).tocItem?.label ?? '',
       index,
@@ -102,11 +105,14 @@ export function spokenWord(
   const { doc } = content
   const range = view.resolveCFI(sentence.id).anchor(doc)
   const root = range.commonAncestorContainer
+  const filter = filterFor(doc)
   const walker = doc.createTreeWalker(
     root,
-    NodeFilter.SHOW_TEXT | NodeFilter.SHOW_CDATA_SECTION,
+    NodeFilter.SHOW_ELEMENT |
+      NodeFilter.SHOW_TEXT |
+      NodeFilter.SHOW_CDATA_SECTION,
+    { acceptNode: filter },
   )
-  const filter = filterFor(doc)
   const word = doc.createRange()
   let offset = 0
   let space = false
@@ -121,7 +127,7 @@ export function spokenWord(
       range.intersectsNode(node) &&
       filter(node) === NodeFilter.FILTER_ACCEPT
     ) {
-      const text = node.nodeValue ?? ''
+      const text = speechNodeText(node)
       const from = node === range.startContainer ? range.startOffset : 0
       const to = node === range.endContainer ? range.endOffset : text.length
       for (let index = from; index < to; index++) {
@@ -180,24 +186,12 @@ export async function readSectionSentences(
   })
   const lifetime = AbortSignal.any([signal, AbortSignal.timeout(15000)])
   try {
-    lifetime.throwIfAborted()
-    const doc = await new Promise<Document>((resolve, reject) => {
-      const fail = () =>
-        reject(new Error('Unable to read EPUB section for speech'))
-      lifetime.addEventListener('abort', fail, { once: true })
-      frame.addEventListener(
-        'load',
-        () => {
-          lifetime.removeEventListener('abort', fail)
-          if (frame.contentDocument?.body) resolve(frame.contentDocument)
-          else fail()
-        },
-        { once: true },
-      )
-      frame.src = source
-      document.body.append(frame)
+    const doc = await loadSectionFrame(frame, source, {
+      parent: document.body,
+      signal: lifetime,
     })
     lifetime.throwIfAborted()
+    if (!doc.body) throw new Error('Unable to read EPUB section for speech')
     return collect(view, doc, index, language, sentenceRanges)
   } finally {
     frame.remove()

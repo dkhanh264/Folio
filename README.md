@@ -1,6 +1,6 @@
 # Folio
 
-Folio là dự án ứng dụng đọc EPUB và đọc to ngoại tuyến cho Windows, NixOS và iPhone. Bản Windows có giọng tiếng Việt Piper VAIS1000 cài sẵn và tùy chọn tải thêm gói VIVOS.
+Folio là ứng dụng đọc EPUB cho Windows, NixOS và iPhone. Bản Windows và NixOS hỗ trợ đọc to ngoại tuyến bằng ZeroTTS INT8.
 
 ## Dùng thư viện
 
@@ -10,11 +10,9 @@ Bấm bìa để đọc. **Mục lục** đưa bạn tới chương đã chọn.
 
 Bôi chọn một đoạn để tô một trong năm màu, gạch chân, ghi chú hoặc sao chép. Bấm biểu tượng đánh dấu ở thanh trên để lưu vị trí đầu trang. Mở **Dấu đọc** và chọn một mục để nhảy về đoạn đã lưu, kể cả khi đổi cỡ chữ. Bạn cũng có thể sửa ghi chú hoặc xóa dấu ngay trong danh sách.
 
-Trên Windows, bấm **Đọc to** để nghe từ câu đầu tiên đang hiển thị, hoặc bôi chọn chữ rồi bấm **Đọc từ đây**. Folio tô sáng câu đang đọc và tự lật trang. Sách tiếng Việt tự chọn Piper khi dùng tùy chọn **Theo ngôn ngữ sách**. Mở **Tùy chọn đọc to** để đổi giọng, thử giọng, đổi tốc độ hoặc đặt hẹn giờ. [Giọng đọc và nguồn gói cài](docs/VOICES.md)
+Trên Windows và NixOS, bấm **Đọc to** để nghe từ câu đầu tiên đang hiển thị, hoặc bôi chọn chữ rồi bấm **Đọc từ đây**. Folio đánh dấu câu và từ đang đọc, rồi tự lật trang. Mở **Tùy chọn đọc to** để đổi giọng, thử giọng, đổi tốc độ hoặc đặt hẹn giờ. [Giọng đọc và nguồn gói cài](docs/VOICES.md)
 
-Bản 0.7.0 nối các câu Piper bằng cùng một hàng đợi âm thanh. Mở **Giọng đọc** rồi bấm **Tải Piper VIVOS** để thêm 65 giọng thử nghiệm. VIVOS cần mạng để tải lần đầu rồi phát ngoại tuyến.
-
-Trong một lần đo trên Windows, Piper bắt đầu phát sau 963 ms. Bài thử Rust đo RTF 0,045 với cùng model. [Kết quả kiểm thử](docs/QA.md#m5--piper-tiếng-việt)
+Mở **Giọng đọc → Tải ZeroTTS INT8** để cài tám giọng tiếng Việt. Folio mặc định dùng giọng **Mai Chi** và nhớ giọng ZeroTTS bạn chọn. Folio cần mạng để tải gói lần đầu, sau đó dùng CPU của máy để tạo âm thanh.
 
 ## Phát triển
 
@@ -22,7 +20,7 @@ Trên Windows, dùng Node và pnpm theo `.node-version` và `package.json`, cùn
 
 ```powershell
 pnpm install --frozen-lockfile
-pwsh -File scripts/fetch-neural.ps1
+pwsh -File scripts/fetch-zerotts.ps1
 pnpm tauri dev
 ```
 
@@ -37,6 +35,8 @@ pnpm tauri dev
 Nếu cửa sổ WebKitGTK bị trắng do DMABUF, thử `WEBKIT_DISABLE_DMABUF_RENDERER=1 pnpm tauri dev`.
 
 Để build hoặc chạy gói trên NixOS, dùng `nix build` hoặc `nix run`. Nix lấy mã nguồn dependency theo hash trong lockfile rồi truyền vào sandbox. Derivation cài npm dependency từ tarball cục bộ bằng `pnpm --offline` và dùng vendor Cargo từ `Cargo.lock`.
+
+Gói NixOS kèm runtime ZeroTTS INT8 và bộ căn thời gian tô sáng từng từ. Trong **Giọng đọc**, bạn có thể chọn giọng có sẵn hoặc **Nhập giọng** từ ZIP của ZeroWeight Audio. Nếu dùng PulseAudio qua PipeWire, bật `services.pipewire.pulse.enable = true;` trong cấu hình NixOS.
 
 ## Kiểm tra và đóng gói
 

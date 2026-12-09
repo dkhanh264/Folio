@@ -20,15 +20,28 @@ import {
 } from './sentences'
 
 const batchSize = 64
+const openingSentenceCount = 2
 const markId = 'folio-narration'
 const wordId = 'folio-narration-word'
 
-export const defaultNarrationOptions: NarrationOptions = {
-  rate: 1,
-  voiceId: null,
-  stopAfterMinutes: null,
-  follow: true,
-  stopAtChapter: false,
+const voicePreference = 'folio.readingVoice'
+const defaultVoice = 'zerotts:int8:maichi'
+
+export function defaultNarrationOptions(): NarrationOptions {
+  let voiceId = defaultVoice
+  try {
+    const storedVoice = localStorage.getItem(voicePreference)
+    if (storedVoice?.startsWith('zerotts:int8:')) voiceId = storedVoice
+  } catch {
+    // The selection still works for this reader if storage is unavailable.
+  }
+  return {
+    rate: 1,
+    voiceId,
+    stopAfterMinutes: null,
+    follow: true,
+    stopAtChapter: false,
+  }
 }
 
 export interface NarrationOptions extends SpeechOptions {
@@ -59,6 +72,10 @@ function playbackChanged(previous: NarrationOptions, next: NarrationOptions) {
   )
 }
 
+type NarrationSource =
+  | { type: 'book'; cfi: string | undefined; section: number }
+  | { type: 'preview' }
+
 interface Run {
   id: string
   lifetime: AbortController
@@ -66,13 +83,14 @@ interface Run {
   chapters: Map<number, Promise<ReaderSentence[]>>
   sentences: Map<string, ReaderSentence>
   iterator: AsyncGenerator<SpeechBatch> | null
-  preview: boolean
+  source: NarrationSource
   ready: boolean
   feeding: boolean
   pendingFeed: boolean
+  stopControl: 'cancel' | 'stop'
 }
 
-function newRun(options: NarrationOptions, preview = false): Run {
+function newRun(options: NarrationOptions, source: NarrationSource): Run {
   return {
     id: crypto.randomUUID(),
     lifetime: new AbortController(),
@@ -80,10 +98,11 @@ function newRun(options: NarrationOptions, preview = false): Run {
     chapters: new Map(),
     sentences: new Map(),
     iterator: null,
-    preview,
+    source,
     ready: false,
     feeding: false,
     pendingFeed: false,
+    stopControl: 'cancel',
   }
 }
 
@@ -91,12 +110,16 @@ export class Narrator {
   #state = idleNarration
   #run: Run | null = null
   #lifetime = new AbortController()
-  #options = defaultNarrationOptions
+  #options = defaultNarrationOptions()
   #mark: string | null = null
   #word: string | null = null
   #following = 0
   #navigationTimer: ReturnType<typeof setTimeout> | undefined
+  #preparationTimer: ReturnType<typeof setTimeout> | undefined
+  #prepared: Run | null = null
+  #prepareEnabled = false
   #speechPosition: Promise<void> = Promise.resolve()
+  #starting: Promise<void> = Promise.resolve()
   #language: string
 
   constructor(
@@ -113,7 +136,7 @@ export class Narrator {
         const { annotation, draw } = (event as CustomEvent<DrawAnnotationEvent>)
           .detail
         if (annotation.id === markId)
-          draw(Overlayer.outline, { color: '#168f92' })
+          draw(Overlayer.sentenceOutline, { color: '#168f92' })
         if (annotation.id === wordId)
           draw(Overlayer.highlight, { color: '#2fc8b7' })
       },
@@ -169,6 +192,72 @@ export class Narrator {
     return loaded
   }
 
+  enablePreparation() {
+    if (!navigator.userAgent.includes('Linux')) return
+    this.#prepareEnabled = true
+    this.#schedulePreparation(0)
+  }
+
+  #schedulePreparation(delay: number) {
+    if (!this.#prepareEnabled || this.#run || this.#lifetime.signal.aborted)
+      return
+    clearTimeout(this.#preparationTimer)
+    this.#preparationTimer = setTimeout(
+      () => void this.#prepareOpening(),
+      delay,
+    )
+  }
+
+  #cancelPreparation(control: 'cancel' | 'stop') {
+    clearTimeout(this.#preparationTimer)
+    const run = this.#prepared
+    this.#prepared = null
+    if (!run) return
+    run.lifetime.abort()
+    this.#starting = this.#starting
+      .then(() => speechApi.control(run.id, control))
+      .catch(() => undefined)
+  }
+
+  async #prepareOpening() {
+    const location = this.view.lastLocation
+    if (!location?.cfi || this.#run || this.#lifetime.signal.aborted) return
+    const cfi = location.cfi
+    const index = location.section.current
+    if (
+      this.#prepared?.source.type === 'book' &&
+      this.#prepared.source.cfi === cfi &&
+      this.#prepared.options.voiceId === this.#options.voiceId
+    )
+      return
+    this.#cancelPreparation('cancel')
+    const run = newRun(this.#options, { type: 'book', cfi, section: index })
+    this.#prepared = run
+    try {
+      const chapter = await this.#chapter(run, index)
+      if (this.#prepared !== run) return
+      const first = firstSentenceAt(chapter, cfi)
+      if (first < 0) return
+      const sentences = chapter
+        .slice(first, first + openingSentenceCount)
+        .map(({ id, text }) => ({ id, text }))
+      if (sentences.some(({ text }) => text.length > 480)) return
+      const request = this.#starting.then(() => {
+        if (this.#prepared !== run) return
+        return speechApi.prepare(
+          run.id,
+          { sentences, complete: false },
+          run.options,
+        )
+      })
+      this.#starting = request.catch(() => undefined)
+      await request
+    } catch {
+      // An unavailable preparation still permits a normal foreground start.
+      if (this.#prepared === run) this.#prepared = null
+    }
+  }
+
   async *#batches(
     run: Run,
     firstIndex: number,
@@ -189,10 +278,9 @@ export class Narrator {
         for (const sentence of slice) run.sentences.set(sentence.id, sentence)
         const complete = lastChapter && start + slice.length === chapter.length
         yield {
-          sentences: slice.map(({ id, text, language }) => ({
+          sentences: slice.map(({ id, text }) => ({
             id,
             text,
-            language,
           })),
           complete,
         }
@@ -212,7 +300,22 @@ export class Narrator {
       section ??
       (target ? this.view.resolveCFI(target).index : location.section.current)
     this.#cancel()
-    const run = newRun(this.#options)
+    clearTimeout(this.#preparationTimer)
+    const prepared = this.#prepared
+    let run: Run
+    if (
+      prepared?.source.type === 'book' &&
+      prepared.source.cfi === target &&
+      prepared.source.section === index &&
+      prepared.options.voiceId === this.#options.voiceId
+    ) {
+      this.#prepared = null
+      prepared.options = this.#options
+      run = prepared
+    } else {
+      this.#cancelPreparation('cancel')
+      run = newRun(this.#options, { type: 'book', cfi: target, section: index })
+    }
     this.#run = run
     this.#publish({ ...idleNarration, status: 'loading' })
     try {
@@ -234,14 +337,15 @@ export class Narrator {
     }
   }
 
-  async preview(text: string, language: string) {
+  async preview(text: string) {
     this.#cancel()
-    const run = newRun(this.#options, true)
+    this.#cancelPreparation('cancel')
+    const run = newRun(this.#options, { type: 'preview' })
     this.#run = run
     this.#publish({ ...idleNarration, status: 'loading' })
     try {
       await this.#begin(run, {
-        sentences: [{ id: 'preview', text, language }],
+        sentences: [{ id: 'preview', text }],
         complete: true,
       })
     } catch (error) {
@@ -249,16 +353,25 @@ export class Narrator {
     }
   }
 
-  async #begin(run: Run, batch: SpeechBatch) {
+  #begin(run: Run, batch: SpeechBatch) {
     const { rate, voiceId, stopAfterMinutes } = run.options
-    await speechApi.start(
-      run.id,
-      batch,
-      { rate, voiceId, stopAfterMinutes },
-      (event) => this.#event(run, event),
-    )
-    run.ready = true
-    if (this.#run === run && run.pendingFeed) this.#requestFeed(run)
+    const start = this.#starting.then(async () => {
+      if (this.#run !== run) return
+      await speechApi.start(
+        run.id,
+        batch,
+        { rate, voiceId, stopAfterMinutes },
+        (event) => this.#event(run, event),
+      )
+      if (this.#run !== run) {
+        await speechApi.control(run.id, run.stopControl).catch(() => undefined)
+        return
+      }
+      run.ready = true
+      if (run.pendingFeed) this.#requestFeed(run)
+    })
+    this.#starting = start.catch(() => undefined)
+    return start
   }
 
   #requestFeed(run: Run) {
@@ -319,7 +432,7 @@ export class Narrator {
         this.#publish({ ...this.#state, status: 'playing' })
         return
       case 'ended':
-        this.#cancel(false)
+        this.#cancel(null)
         this.#publish(idleNarration)
         return
       case 'error':
@@ -362,6 +475,7 @@ export class Narrator {
   }
 
   async #follow(cfi: string) {
+    clearTimeout(this.#navigationTimer)
     this.#following++
     try {
       await this.view.goTo(cfi)
@@ -398,22 +512,38 @@ export class Narrator {
   }
 
   #relocate(location: Relocation) {
+    const run = this.#run
+    if (!run) {
+      if (location.reason !== 'anchor' && location.reason !== 'selection')
+        this.#schedulePreparation(location.reason === 'scroll' ? 280 : 0)
+      return
+    }
     if (
-      !this.#run ||
-      this.#run.preview ||
+      run.source.type === 'preview' ||
       this.#following ||
       !this.#options.follow ||
-      this.#state.status === 'paused' ||
-      location.reason === 'anchor' ||
-      location.reason === 'selection'
+      this.#state.status === 'paused'
     )
       return
     clearTimeout(this.#navigationTimer)
+    if (location.reason === 'anchor' || location.reason === 'selection') return
     if (location.reason === 'scroll' || location.reason === 'snap') {
-      this.#navigationTimer = setTimeout(
-        () => void this.start(location.cfi),
-        150,
-      )
+      const sentence = this.#state.sentence
+      if (sentence && sentenceVisible(sentence.id, location.cfi)) return
+      this.#navigationTimer = setTimeout(() => {
+        const latest = this.view.lastLocation
+        const current = this.#state.sentence
+        if (
+          this.#run !== run ||
+          this.#following ||
+          !this.#options.follow ||
+          this.#state.status === 'paused' ||
+          !latest ||
+          (current && sentenceVisible(current.id, latest.cfi))
+        )
+          return
+        void this.start(latest.cfi)
+      }, 150)
     } else {
       void this.start(location.cfi)
     }
@@ -425,10 +555,9 @@ export class Narrator {
     if (!run.ready) return
     if (
       this.#state.status === 'paused' &&
-      this.#state.sentence &&
       playbackChanged(run.options, this.#options)
     )
-      return this.start(this.#state.sentence.id)
+      return this.#restart(run)
     const action = this.#state.status === 'paused' ? 'resume' : 'pause'
     try {
       await speechApi.control(run.id, action)
@@ -478,28 +607,58 @@ export class Narrator {
   setOptions(options: NarrationOptions) {
     const previous = this.#options
     this.#options = options
-    if (this.#state.status !== 'playing' || !this.#state.sentence) return
-    if (playbackChanged(previous, options))
-      void this.start(this.#state.sentence.id)
+    const voiceChanged = previous.voiceId !== options.voiceId
+    if (voiceChanged) {
+      try {
+        if (options.voiceId)
+          localStorage.setItem(voicePreference, options.voiceId)
+        else localStorage.removeItem(voicePreference)
+      } catch {
+        // Keep the selection in memory for the current reader.
+      }
+    }
+    const run = this.#run
+    if (!run && voiceChanged) {
+      this.#cancelPreparation('cancel')
+      this.#schedulePreparation(0)
+      return
+    }
+    if (!run || !playbackChanged(previous, options)) return
+    if (run.source.type === 'preview') {
+      if (voiceChanged) this.stop()
+    } else if (
+      this.#state.status === 'playing' ||
+      this.#state.status === 'loading'
+    )
+      void this.#restart(run)
+  }
+
+  async #restart(run: Run) {
+    if (run.source.type === 'preview') return this.stop()
+    const sentence = this.#state.sentence
+    if (sentence) return this.start(sentence.id)
+    return this.start(run.source.cfi, run.source.section)
   }
 
   #fail(run: Run, error: string) {
     if (this.#run !== run) return
-    this.#cancel()
+    this.#cancel('stop')
     this.#publish({
       ...idleNarration,
       error: error === 'errors.unexpected' ? 'errors.speechFailed' : error,
     })
   }
 
-  #cancel(sendStop = true) {
+  #cancel(control: Run['stopControl'] | null = 'cancel') {
     clearTimeout(this.#navigationTimer)
     const run = this.#run
     this.#run = null
     if (run) {
       run.lifetime.abort()
-      if (sendStop)
-        void speechApi.control(run.id, 'stop').catch(() => undefined)
+      if (control) {
+        run.stopControl = control
+        void speechApi.control(run.id, control).catch(() => undefined)
+      }
     }
     if (this.#mark) {
       void this.#paint(this.#mark, true)
@@ -509,12 +668,14 @@ export class Narrator {
   }
 
   stop() {
-    this.#cancel()
+    this.#cancelPreparation('stop')
+    this.#cancel('stop')
     this.#publish(idleNarration)
   }
 
   dispose() {
     this.#lifetime.abort()
-    this.#cancel()
+    this.#cancelPreparation('stop')
+    this.#cancel('stop')
   }
 }

@@ -1,38 +1,57 @@
 use crate::model::*;
 use tauri::{State, ipc::Channel};
 
-#[cfg(windows)]
+#[cfg(all(
+    feature = "native-zerotts",
+    any(target_os = "ios", all(test, any(windows, target_os = "linux")))
+))]
+mod native_zero;
+
+#[cfg(folio_narration)]
+mod buffering;
+#[cfg(folio_narration)]
+mod engine;
+#[cfg(folio_narration)]
 mod neural;
-#[cfg(windows)]
+#[cfg(folio_narration)]
 mod packs;
 #[cfg(windows)]
-mod piper_player;
-#[cfg(windows)]
-mod sherpa;
-#[cfg(windows)]
+mod pcm_player;
+#[cfg(target_os = "linux")]
+#[path = "linux_pcm.rs"]
+mod pcm_player;
+#[cfg(all(target_os = "ios", feature = "native-zerotts"))]
+#[path = "ios_pcm.rs"]
+mod pcm_player;
+#[cfg(folio_narration)]
 mod text_norm;
-#[cfg(windows)]
-mod windows;
+#[cfg(folio_narration)]
+mod zero_text;
+#[cfg(any(windows, target_os = "linux"))]
+mod zero_tts;
+#[cfg(all(target_os = "ios", feature = "native-zerotts"))]
+#[path = "ios_zero.rs"]
+mod zero_tts;
 
 fn unavailable() -> LibraryError {
     LibraryError::new(
         ErrorCode::SpeechUnavailable,
-        "System voices are unavailable",
+        "ZeroTTS reading is unavailable on this device",
     )
 }
 
-#[cfg(windows)]
+#[cfg(folio_narration)]
 fn failed(detail: impl ToString) -> LibraryError {
     LibraryError::new(ErrorCode::SpeechFailed, detail.to_string())
 }
 
-#[cfg(windows)]
-pub use windows::SpeechEngine;
+#[cfg(folio_narration)]
+pub use engine::SpeechEngine;
 
-#[cfg(not(windows))]
+#[cfg(not(folio_narration))]
 pub struct SpeechEngine;
 
-#[cfg(not(windows))]
+#[cfg(not(folio_narration))]
 impl SpeechEngine {
     pub fn new(_: Option<std::path::PathBuf>, _: Option<std::path::PathBuf>) -> Self {
         Self
@@ -41,12 +60,12 @@ impl SpeechEngine {
 
 #[tauri::command]
 pub async fn speech_voices(state: State<'_, SpeechEngine>) -> LibraryResult<VoiceLibrary> {
-    #[cfg(windows)]
+    #[cfg(folio_narration)]
     {
-        let (piper, packs) = state.voice_resources();
-        crate::background(move || windows::voices(piper, packs.as_deref())).await
+        let packs = state.voice_resources();
+        crate::background(move || Ok(engine::voices(packs.as_deref()))).await
     }
-    #[cfg(not(windows))]
+    #[cfg(not(folio_narration))]
     {
         let _ = state;
         Err(unavailable())
@@ -54,21 +73,79 @@ pub async fn speech_voices(state: State<'_, SpeechEngine>) -> LibraryResult<Voic
 }
 
 #[tauri::command]
-pub async fn speech_download_vivos(state: State<'_, SpeechEngine>) -> LibraryResult<VoiceLibrary> {
-    #[cfg(windows)]
+pub async fn speech_download_zero_tts(
+    state: State<'_, SpeechEngine>,
+) -> LibraryResult<VoiceLibrary> {
+    #[cfg(folio_narration)]
     {
-        let (piper, store) = state.voice_resources();
-        let store = store.filter(|_| piper).ok_or_else(unavailable)?;
+        let store = state.voice_resources().ok_or_else(unavailable)?;
         crate::background(move || {
-            store.install_vivos()?;
-            windows::voices(piper, Some(&store))
+            store.install_zero_tts()?;
+            Ok(engine::voices(Some(&store)))
         })
         .await
     }
-    #[cfg(not(windows))]
+    #[cfg(not(folio_narration))]
     {
         let _ = state;
         Err(unavailable())
+    }
+}
+
+#[tauri::command]
+pub async fn speech_import_voice(
+    window: tauri::WebviewWindow,
+    state: State<'_, SpeechEngine>,
+    title: String,
+) -> LibraryResult<Option<SpeechVoice>> {
+    #[cfg(folio_narration)]
+    {
+        use tauri_plugin_dialog::{DialogExt, FileAccessMode};
+
+        let store = state.voice_resources().ok_or_else(unavailable)?;
+        crate::background(move || {
+            let picker = window
+                .dialog()
+                .file()
+                .set_title(title)
+                .add_filter("ZeroWeight Audio ZIP", &["zip"])
+                .set_file_access_mode(FileAccessMode::Copy);
+            #[cfg(desktop)]
+            let picker = picker.set_parent(&window);
+            let selected = picker.blocking_pick_file();
+            let Some(archive) = selected else {
+                return Ok(None);
+            };
+            store.import_voice(&crate::picked_path(archive)?).map(Some)
+        })
+        .await
+    }
+    #[cfg(not(folio_narration))]
+    {
+        let _ = (window, state, title);
+        Err(unavailable())
+    }
+}
+
+#[tauri::command]
+pub fn speech_prepare(
+    state: State<'_, SpeechEngine>,
+    session: String,
+    batch: SpeechBatch,
+    options: SpeechOptions,
+) -> LibraryResult<()> {
+    #[cfg(any(
+        target_os = "linux",
+        all(target_os = "ios", feature = "native-zerotts")
+    ))]
+    return state.prepare(session, batch, options);
+    #[cfg(not(any(
+        target_os = "linux",
+        all(target_os = "ios", feature = "native-zerotts")
+    )))]
+    {
+        let _ = (state, session, batch, options);
+        Ok(())
     }
 }
 
@@ -80,9 +157,9 @@ pub fn speech_start(
     options: SpeechOptions,
     events: Channel<SpeechEvent>,
 ) -> LibraryResult<()> {
-    #[cfg(windows)]
+    #[cfg(folio_narration)]
     return state.start(session, batch, options, events);
-    #[cfg(not(windows))]
+    #[cfg(not(folio_narration))]
     {
         let _ = (state, session, batch, options, events);
         Err(unavailable())
@@ -95,9 +172,9 @@ pub fn speech_enqueue(
     session: String,
     batch: SpeechBatch,
 ) -> LibraryResult<()> {
-    #[cfg(windows)]
+    #[cfg(folio_narration)]
     return state.enqueue(session, batch);
-    #[cfg(not(windows))]
+    #[cfg(not(folio_narration))]
     {
         let _ = (state, session, batch);
         Err(unavailable())
@@ -110,9 +187,9 @@ pub fn speech_control(
     session: String,
     control: SpeechControl,
 ) -> LibraryResult<()> {
-    #[cfg(windows)]
+    #[cfg(folio_narration)]
     return state.control(session, control);
-    #[cfg(not(windows))]
+    #[cfg(not(folio_narration))]
     {
         let _ = (state, session, control);
         Err(unavailable())

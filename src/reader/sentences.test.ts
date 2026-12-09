@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { prepareSentenceBoundaries } from '../../vendor/foliate-js/tts.js'
 import {
   cleanSpeechText,
   firstSentenceAt,
@@ -15,7 +16,6 @@ const entries: ReaderSentence[] = [first, second].map((id) => ({
   index: 1,
   paragraph: 0,
   chapter: 'Chapter',
-  language: 'vi',
   text: 'Tiếng Việt.',
 }))
 
@@ -39,5 +39,21 @@ describe('EPUB narration positions', () => {
     expect(cleanSpeechText('  Tiếng\u00ad Việt.\n\u200B  Câu mới. ')).toBe(
       'Tiếng Việt. Câu mới.',
     )
+  })
+
+  it('keeps a sentence across line breaks, abbreviations and a quoted question', () => {
+    const first = 'BS. Mai ở TP. Hồ Chí Minh. '
+    const second =
+      'Cô hỏi: “Anh đến lúc 07:05 ngày 15.03.2026 không?”\nrồi mở cửa. '
+    const third = 'An quay lại.'
+    const text = first + second + third
+    const prepared = prepareSentenceBoundaries(text, 'vi')
+    expect(prepared).toHaveLength(text.length)
+    const segmenter = new Intl.Segmenter('vi', { granularity: 'sentence' })
+    expect(
+      Array.from(segmenter.segment(prepared), ({ index, segment }) =>
+        text.slice(index, index + segment.length),
+      ),
+    ).toEqual([first, second, third])
   })
 })

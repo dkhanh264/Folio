@@ -1,45 +1,46 @@
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { VoiceLibrary } from '../ipc.generated'
+import {
+  PauseIcon,
+  PlayIcon,
+  SkipBackIcon,
+  SkipForwardIcon,
+  SlidersIcon,
+  StopIcon,
+} from '../components/Icons'
+import { errorKey, speechApi } from '../ipc'
+import type { SpeechVoice, VoiceLibrary } from '../ipc.generated'
 import type { NarrationOptions, NarrationState, Narrator } from './narration'
 
 export function NarrationPlayer({
   state,
   narrator,
   openSettings,
-  automaticVoice,
 }: {
   state: NarrationState
   narrator: Narrator | null
   openSettings: () => void
-  automaticVoice: boolean
 }) {
   const { t } = useTranslation()
   const { sentence, voice, status } = state
-  const languageBase = (tag: string) => tag.toLowerCase().split(/[-_]/)[0]
-  const differentLanguage =
-    automaticVoice &&
-    sentence &&
-    voice &&
-    languageBase(sentence.language) !== 'und' &&
-    languageBase(sentence.language) !== languageBase(voice.language)
+  const playPauseLabel = t(
+    status === 'paused' ? 'speech.resume' : 'speech.pause',
+  )
   return (
     <section className="reader-narration" aria-label={t('speech.player')}>
       <div className="narration-details">
-        <strong>{sentence?.chapter || t('speech.readAloud')}</strong>
-        {voice && (
-          <span className="narration-voice" title={voice.language}>
-            {differentLanguage
-              ? t('speech.fallback', {
-                  language: sentence.language,
-                  voice: voice.name,
-                })
-              : voice.engine === 'piper'
-                ? `${voice.name} · ${t('speech.offline')}`
-                : voice.name}
-          </span>
-        )}
+        <div className="narration-header">
+          <strong>{sentence?.chapter || t('speech.readAloud')}</strong>
+          {voice && (
+            <span className="narration-voice" title={voice.language}>
+              {voice.name}
+            </span>
+          )}
+        </div>
         {status === 'loading' && (
-          <span role="status">{t('speech.loading')}</span>
+          <span className="narration-status" role="status">
+            {t('speech.loading')}
+          </span>
         )}
         {sentence && (
           <span className="narration-sentence">{sentence.text}</span>
@@ -47,38 +48,56 @@ export function NarrationPlayer({
       </div>
       <div className="narration-buttons">
         <button
-          className="button"
+          className="icon-button"
           type="button"
           disabled={!sentence}
+          aria-label={t('speech.previousSentence')}
+          title={t('speech.previousSentence')}
           onClick={() => void narrator?.step('sentence', -1)}
         >
-          {t('speech.previousSentence')}
+          <SkipBackIcon size={16} />
         </button>
         <button
-          className="button primary"
+          className="icon-button narration-play"
           type="button"
           disabled={status === 'loading'}
+          aria-label={playPauseLabel}
+          title={playPauseLabel}
           onClick={() => void narrator?.playPause()}
         >
-          {t(status === 'paused' ? 'speech.resume' : 'speech.pause')}
+          {status === 'paused' ? (
+            <PlayIcon size={16} />
+          ) : (
+            <PauseIcon size={16} />
+          )}
         </button>
         <button
-          className="button"
+          className="icon-button"
           type="button"
           disabled={!sentence}
+          aria-label={t('speech.nextSentence')}
+          title={t('speech.nextSentence')}
           onClick={() => void narrator?.step('sentence', 1)}
         >
-          {t('speech.nextSentence')}
+          <SkipForwardIcon size={16} />
         </button>
         <button
-          className="button"
+          className="icon-button"
           type="button"
+          aria-label={t('speech.options')}
+          title={t('speech.options')}
+          onClick={openSettings}
+        >
+          <SlidersIcon size={16} />
+        </button>
+        <button
+          className="icon-button"
+          type="button"
+          aria-label={t('speech.stop')}
+          title={t('speech.stop')}
           onClick={() => narrator?.stop()}
         >
-          {t('speech.stop')}
-        </button>
-        <button className="button" type="button" onClick={openSettings}>
-          {t('speech.options')}
+          <StopIcon size={16} />
         </button>
       </div>
     </section>
@@ -90,6 +109,7 @@ export function NarrationSettings({
   download,
   downloadBusy,
   downloadError,
+  onVoiceImported,
   options,
   change,
   narrator,
@@ -99,75 +119,117 @@ export function NarrationSettings({
   download: () => void
   downloadBusy: boolean
   downloadError: string | null
+  onVoiceImported: (voice: SpeechVoice) => void
   options: NarrationOptions
   change: (options: NarrationOptions) => void
   narrator: Narrator | null
   active: boolean
 }) {
   const { t } = useTranslation()
-  const { voices, vivosDownloadable } = library
-  const chosen = voices.find((voice) => voice.id === options.voiceId)
+  const { voices, zeroTtsDownloadable } = library
+  const chosen =
+    voices.find((voice) => voice.id === options.voiceId) ?? voices[0]
+  const [importState, setImportState] = useState<
+    | { status: 'busy' }
+    | { status: 'imported'; name: string }
+    | { status: 'error'; key: string }
+    | null
+  >(null)
+
+  async function importVoice() {
+    setImportState({ status: 'busy' })
+    try {
+      const voice = await speechApi.importVoice(t('speech.importVoiceTitle'))
+      if (voice) onVoiceImported(voice)
+      setImportState(voice ? { status: 'imported', name: voice.name } : null)
+    } catch (error) {
+      setImportState({ status: 'error', key: errorKey(error) })
+    }
+  }
+
   return (
     <div className="reader-options">
-      <label>
-        {t('speech.voice')}
-        <select
-          value={options.voiceId ?? ''}
-          onChange={(event) =>
-            change({ ...options, voiceId: event.target.value || null })
-          }
-        >
-          <option value="">{t('speech.automaticVoice')}</option>
-          {voices.map((voice) => (
-            <option key={voice.id} value={voice.id}>
-              {voice.name} ({voice.language}
-              {voice.engine === 'piper' ? `, ${t('speech.offline')}` : ''})
-            </option>
-          ))}
-        </select>
-      </label>
-      {chosen?.id.startsWith('piper:vi-VN:vivos:') && (
-        <p className="muted">{t('speech.vivosLimit')}</p>
+      {chosen && (
+        <div className="option-group">
+          <label className="option-group">
+            <span className="option-label">{t('speech.voice')}</span>
+            <select
+              aria-label={t('speech.voice')}
+              value={chosen.id}
+              onChange={(event) =>
+                change({ ...options, voiceId: event.target.value })
+              }
+            >
+              {voices.map((voice) => (
+                <option key={voice.id} value={voice.id}>
+                  {voice.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="narration-actions-row">
+            <button
+              className="button"
+              type="button"
+              onClick={() =>
+                void narrator?.preview(
+                  'Xin chào. Mời bạn nghe thử giọng đọc tiếng Việt.',
+                )
+              }
+            >
+              {t('speech.preview')}
+            </button>
+            <button
+              className="button"
+              type="button"
+              disabled={importState?.status === 'busy'}
+              onClick={() => void importVoice()}
+            >
+              {t(
+                importState?.status === 'busy'
+                  ? 'speech.importingVoice'
+                  : 'speech.importVoice',
+              )}
+            </button>
+          </div>
+          {importState?.status === 'imported' && (
+            <p role="status">
+              {t('speech.voiceImported', { name: importState.name })}
+            </p>
+          )}
+          {importState?.status === 'error' && (
+            <p role="alert">{t(importState.key)}</p>
+          )}
+        </div>
       )}
-      <button
-        className="button"
-        type="button"
-        disabled={!chosen}
-        onClick={() => {
-          if (chosen) {
-            const vietnamese = /^vi(?:-|$)/i.test(chosen.language)
-            void narrator?.preview(
-              vietnamese
-                ? 'Xin chào. Mời bạn nghe thử giọng đọc tiếng Việt.'
-                : 'Hello. This is a sample of the system voice in Folio.',
-              chosen.language,
-            )
-          }
-        }}
-      >
-        {t('speech.preview')}
-      </button>
-      {vivosDownloadable && (
-        <section className="reader-voice-pack">
-          <p>{t('speech.vivosDetails')}</p>
-          <p className="muted">{t('speech.vivosOffline')}</p>
-          <p className="muted">{t('speech.vivosLimit')}</p>
-          <button
-            className="button"
-            type="button"
-            disabled={downloadBusy}
-            onClick={download}
-          >
-            {t(
-              downloadBusy ? 'speech.downloadingVivos' : 'speech.downloadVivos',
-            )}
-          </button>
-          {downloadError && <p role="alert">{t(downloadError)}</p>}
+      {(zeroTtsDownloadable || chosen) && (
+        <section className="reader-voice-pack" aria-busy={downloadBusy}>
+          <p>
+            {t(chosen ? 'speech.zeroTtsInstalled' : 'speech.zeroTtsDetails')}
+          </p>
+          {zeroTtsDownloadable && (
+            <>
+              <button
+                className="button"
+                type="button"
+                disabled={downloadBusy}
+                onClick={download}
+              >
+                {t(
+                  downloadBusy
+                    ? 'speech.downloadingZeroTts'
+                    : 'speech.downloadZeroTts',
+                )}
+              </button>
+              {downloadError && <p role="alert">{t(downloadError)}</p>}
+            </>
+          )}
         </section>
       )}
-      <label>
-        {t('speech.rate')}
+      <label className="option-group">
+        <span className="option-label">{t('speech.rate')}</span>
         <select
+          aria-label={t('speech.rate')}
           value={options.rate}
           onChange={(event) =>
             change({ ...options, rate: Number(event.target.value) })
@@ -180,9 +242,10 @@ export function NarrationSettings({
           ))}
         </select>
       </label>
-      <label>
-        {t('speech.sleep')}
+      <label className="option-group">
+        <span className="option-label">{t('speech.sleep')}</span>
         <select
+          aria-label={t('speech.sleep')}
           value={
             options.stopAtChapter ? 'chapter' : (options.stopAfterMinutes ?? '')
           }
@@ -205,16 +268,19 @@ export function NarrationSettings({
           <option value="chapter">{t('speech.endChapter')}</option>
         </select>
       </label>
-      <label className="reader-checkbox">
-        <input
-          type="checkbox"
-          checked={options.follow}
-          onChange={(event) =>
-            change({ ...options, follow: event.target.checked })
-          }
-        />
-        {t('speech.follow')}
-      </label>
+      <div className="option-group">
+        <label className="reader-toggle">
+          <span>{t('speech.follow')}</span>
+          <input
+            type="checkbox"
+            checked={options.follow}
+            onChange={(event) =>
+              change({ ...options, follow: event.target.checked })
+            }
+          />
+          <span className="toggle-track" aria-hidden="true" />
+        </label>
+      </div>
       <div className="narration-seek">
         <button
           className="button"

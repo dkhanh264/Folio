@@ -8,6 +8,19 @@ import {
   type SectionLoad,
 } from '../../vendor/foliate-js/view.js'
 import type { EPUB, TocItem } from '../../vendor/foliate-js/epub.js'
+import {
+  AnnotationsIcon,
+  BookmarkIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  CloseIcon,
+  ControlsIcon,
+  HeadphonesIcon,
+  ListIcon,
+  SearchIcon,
+  SlidersIcon,
+  TypeIcon,
+} from '../components/Icons'
 import { errorKey, readerApi, speechApi } from '../ipc'
 import type {
   ReaderSettings,
@@ -103,7 +116,7 @@ export function Reader({
   const [speech, setSpeech] = useState(idleNarration)
   const [voiceLibrary, setVoiceLibrary] = useState<VoiceLibrary>({
     voices: [],
-    vivosDownloadable: false,
+    zeroTtsDownloadable: false,
   })
   const [downloadBusy, setDownloadBusy] = useState(false)
   const [downloadError, setDownloadError] = useState<string | null>(null)
@@ -182,6 +195,11 @@ export function Reader({
       narrator.current = null
     }
   }, [positionWriter, reader])
+
+  useEffect(() => {
+    if (reader && voiceLibrary.voices.length)
+      narrator.current?.enablePreparation()
+  }, [reader, voiceLibrary.voices.length])
 
   useEffect(() => {
     const update = () => setDark(darkMedia.matches)
@@ -495,32 +513,42 @@ export function Reader({
         <header className="reader-toolbar">
           <button
             type="button"
-            className="button"
+            className="button ghost reader-back"
             onClick={() => void back()}
             disabled={closing}
           >
-            {t('reader.back')}
+            <ChevronLeftIcon size={17} />
+            <span>{t('reader.back')}</span>
           </button>
-          <h1>{title}</h1>
+          <h1 className="reader-title">{title}</h1>
           <nav className="reader-tools" aria-label={t('reader.controls')}>
-            {(['contents', 'search', 'annotations', 'appearance'] as const).map(
-              (name) => (
-                <button
-                  type="button"
-                  className="button"
-                  key={name}
-                  disabled={!ready}
-                  aria-expanded={panel === name}
-                  onClick={() => setPanel(panel === name ? null : name)}
-                >
-                  {t(`reader.${name}`)}
-                </button>
-              ),
-            )}
+            {(
+              [
+                ['contents', <ListIcon size={17} />],
+                ['search', <SearchIcon size={17} />],
+                ['annotations', <AnnotationsIcon size={17} />],
+                ['appearance', <TypeIcon size={17} />],
+              ] as const
+            ).map(([name, icon]) => (
+              <button
+                type="button"
+                className="icon-button reader-tool-btn"
+                key={name}
+                disabled={!ready}
+                aria-expanded={panel === name}
+                aria-label={t(`reader.${name}`)}
+                title={t(`reader.${name}`)}
+                onClick={() => setPanel(panel === name ? null : name)}
+              >
+                {icon}
+              </button>
+            ))}
             <button
               type="button"
-              className="button reader-read-aloud"
+              className="icon-button reader-tool-btn reader-read-aloud"
               disabled={!ready}
+              aria-label={t('speech.readAloud')}
+              title={t('speech.readAloud')}
               onClick={() => {
                 if (speech.status === 'idle') void narrator.current?.start()
                 else if (speech.status !== 'loading')
@@ -528,22 +556,24 @@ export function Reader({
               }}
               aria-expanded={panel === 'narration'}
             >
-              {t('speech.readAloud')}
+              <HeadphonesIcon size={17} />
             </button>
             <button
               type="button"
-              className="button"
+              className="icon-button reader-tool-btn"
               disabled={!ready}
               aria-expanded={panel === 'narration'}
+              aria-label={t('speech.voice')}
+              title={t('speech.voice')}
               onClick={() =>
                 setPanel(panel === 'narration' ? null : 'narration')
               }
             >
-              {t('speech.voice')}
+              <SlidersIcon size={17} />
             </button>
             <button
               type="button"
-              className="button reader-bookmark"
+              className="icon-button reader-tool-btn reader-bookmark"
               disabled={
                 !ready || !page || !annotations.loaded || annotations.busy
               }
@@ -562,19 +592,19 @@ export function Reader({
                   })
               }}
             >
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M6 4h12v16l-6-4-6 4z" />
-              </svg>
+              <BookmarkIcon size={17} filled={Boolean(bookmark)} />
             </button>
           </nav>
         </header>
       ) : (
         <button
-          className="button reader-reveal"
+          className="icon-button reader-reveal"
           type="button"
+          aria-label={t('reader.showControls')}
+          title={t('reader.showControls')}
           onClick={() => setChrome(true)}
         >
-          {t('reader.showControls')}
+          <ControlsIcon size={17} />
         </button>
       )}
 
@@ -602,124 +632,139 @@ export function Reader({
               <h2>{panelName}</h2>
               <button
                 type="button"
-                className="text-button"
+                className="icon-button"
+                aria-label={t('close')}
+                title={t('close')}
                 onClick={() => setPanel(null)}
               >
-                {t('close')}
+                <CloseIcon size={16} />
               </button>
             </div>
-            {panel === 'contents' &&
-              (toc.length ? (
-                <ContentsList
-                  entries={toc}
-                  active={location?.chapter?.id}
-                  open={openTarget}
-                />
-              ) : (
-                <p className="muted">{t('reader.emptyToc')}</p>
-              ))}
-            {panel === 'appearance' && (
-              <ReaderSettingsPanel
-                settings={settings}
-                change={(value) => {
-                  preferences.current = value
-                  setSettings(value)
-                  settingsWriter.schedule(value)
-                }}
-              />
-            )}
-            {panel === 'narration' && (
-              <NarrationSettings
-                library={voiceLibrary}
-                downloadBusy={downloadBusy}
-                downloadError={downloadError}
-                download={() => {
-                  setDownloadBusy(true)
-                  setDownloadError(null)
-                  void speechApi
-                    .downloadVivos()
-                    .then(setVoiceLibrary)
-                    .catch((error: unknown) =>
-                      setDownloadError(errorKey(error)),
-                    )
-                    .finally(() => setDownloadBusy(false))
-                }}
-                options={speechOptions}
-                change={(options) => {
-                  setSpeechOptions(options)
-                  narrator.current?.setOptions(options)
-                }}
-                narrator={narrator.current}
-                active={speech.sentence !== null}
-              />
-            )}
-            {panel === 'annotations' &&
-              (annotations.loaded ? (
-                <AnnotationList
-                  items={annotations.items}
-                  busy={annotations.busy}
-                  jump={openTarget}
-                  edit={({ cfi, text, note }) => {
-                    annotations.dismissFeedback()
-                    setNoteDraft({ cfi, text, note })
-                  }}
-                  remove={(id) => void annotations.remove(id)}
-                />
-              ) : (
-                <p className="muted" role="status">
-                  {t(annotations.feedback ?? 'reader.annotationsLoading')}
-                </p>
-              ))}
-            {panel === 'search' && (
-              <>
-                <form
-                  className="reader-search"
-                  onSubmit={(event) => {
-                    event.preventDefault()
-                    void search()
-                  }}
-                >
-                  <input
-                    type="search"
-                    aria-label={t('reader.query')}
-                    placeholder={t('reader.query')}
-                    value={query}
-                    onChange={(event) => setQuery(event.target.value)}
+            <div className="reader-panel-body">
+              {panel === 'contents' &&
+                (toc.length ? (
+                  <ContentsList
+                    entries={toc}
+                    active={location?.chapter?.id}
+                    open={openTarget}
                   />
-                  <button
-                    type="submit"
-                    className="button primary"
-                    disabled={searchProgress !== null || !query.trim()}
-                  >
-                    {t('reader.find')}
-                  </button>
-                </form>
-                {searchProgress !== null && (
+                ) : (
+                  <p className="muted">{t('reader.emptyToc')}</p>
+                ))}
+              {panel === 'appearance' && (
+                <ReaderSettingsPanel
+                  settings={settings}
+                  change={(value) => {
+                    preferences.current = value
+                    setSettings(value)
+                    settingsWriter.schedule(value)
+                  }}
+                />
+              )}
+              {panel === 'narration' && (
+                <NarrationSettings
+                  library={voiceLibrary}
+                  downloadBusy={downloadBusy}
+                  downloadError={downloadError}
+                  onVoiceImported={(voice) =>
+                    setVoiceLibrary((library) =>
+                      library.voices.some(({ id }) => id === voice.id)
+                        ? library
+                        : { ...library, voices: [...library.voices, voice] },
+                    )
+                  }
+                  download={() => {
+                    setDownloadBusy(true)
+                    setDownloadError(null)
+                    void speechApi
+                      .downloadVoice()
+                      .then(setVoiceLibrary)
+                      .catch((error: unknown) =>
+                        setDownloadError(errorKey(error)),
+                      )
+                      .finally(() => setDownloadBusy(false))
+                  }}
+                  options={speechOptions}
+                  change={(options) => {
+                    setSpeechOptions(options)
+                    narrator.current?.setOptions(options)
+                  }}
+                  narrator={narrator.current}
+                  active={speech.sentence !== null}
+                />
+              )}
+              {panel === 'annotations' &&
+                (annotations.loaded ? (
+                  <AnnotationList
+                    items={annotations.items}
+                    busy={annotations.busy}
+                    jump={openTarget}
+                    edit={({ cfi, text, note }) => {
+                      annotations.dismissFeedback()
+                      setNoteDraft({ cfi, text, note })
+                    }}
+                    remove={(id) => void annotations.remove(id)}
+                  />
+                ) : (
                   <p className="muted" role="status">
-                    {t('reader.finding', {
-                      percent: Math.round(searchProgress * 100),
-                    })}
+                    {t(annotations.feedback ?? 'reader.annotationsLoading')}
                   </p>
-                )}
-                {searched && !searchGroups.length && (
-                  <p className="muted">{t('reader.noResults')}</p>
-                )}
-                <ul className="reader-results">
-                  {searchGroups.flatMap((group) =>
-                    group.subitems.map(({ cfi, excerpt }) => (
-                      <li key={cfi}>
-                        <button type="button" onClick={() => openTarget(cfi)}>
-                          {group.label && <span>{group.label}</span>}
-                          {excerpt.pre}
-                          <mark>{excerpt.match}</mark>
-                          {excerpt.post}
-                        </button>
-                      </li>
-                    )),
+                ))}
+              {panel === 'search' && (
+                <>
+                  <form
+                    className="reader-search"
+                    onSubmit={(event) => {
+                      event.preventDefault()
+                      void search()
+                    }}
+                  >
+                    <input
+                      type="search"
+                      aria-label={t('reader.query')}
+                      placeholder={t('reader.query')}
+                      value={query}
+                      onChange={(event) => setQuery(event.target.value)}
+                    />
+                    <button
+                      type="submit"
+                      className="button primary"
+                      disabled={searchProgress !== null || !query.trim()}
+                    >
+                      {t('reader.find')}
+                    </button>
+                  </form>
+                  {searchProgress !== null && (
+                    <p className="muted" role="status">
+                      {t('reader.finding', {
+                        percent: Math.round(searchProgress * 100),
+                      })}
+                    </p>
                   )}
-                </ul>
-              </>
-            )}
+                  {searched && !searchGroups.length && (
+                    <p className="muted">{t('reader.noResults')}</p>
+                  )}
+                  <ul className="reader-results">
+                    {searchGroups.flatMap((group) =>
+                      group.subitems.map(({ cfi, excerpt }) => (
+                        <li key={cfi}>
+                          <button type="button" onClick={() => openTarget(cfi)}>
+                            {group.label && (
+                              <span className="reader-result-chapter">
+                                {group.label}
+                              </span>
+                            )}
+                            {excerpt.pre}
+                            <mark>{excerpt.match}</mark>
+                            {excerpt.post}
+                          </button>
+                        </li>
+                      )),
+                    )}
+                  </ul>
+                </>
+              )}
+            </div>
           </aside>
         )}
         <div className="reader-stage">
@@ -829,11 +874,12 @@ export function Reader({
         <footer className="reader-footer">
           <button
             type="button"
-            className="button reader-arrow"
+            className="icon-button reader-arrow"
             aria-label={t('reader.prev')}
+            title={t('reader.prev')}
             onClick={() => navigate((view) => view.prev())}
           >
-            ←
+            <ChevronLeftIcon size={17} />
           </button>
           <div className="reader-progress">
             <div className="reader-ticks" aria-hidden="true">
@@ -865,23 +911,26 @@ export function Reader({
                       total: location.section.total,
                     }))}
               </span>
-              {typeof location?.pagesRemaining === 'number' && (
-                <span>
-                  {t('reader.remaining', { count: location.pagesRemaining })}
-                </span>
-              )}
-              <output>
-                {t('reader.percent', { percent: Math.round(progress * 100) })}
-              </output>
+              <div className="reader-caption-meta">
+                {typeof location?.pagesRemaining === 'number' && (
+                  <span>
+                    {t('reader.remaining', { count: location.pagesRemaining })}
+                  </span>
+                )}
+                <output>
+                  {t('reader.percent', { percent: Math.round(progress * 100) })}
+                </output>
+              </div>
             </div>
           </div>
           <button
             type="button"
-            className="button reader-arrow"
+            className="icon-button reader-arrow"
             aria-label={t('reader.next')}
+            title={t('reader.next')}
             onClick={() => navigate((view) => view.next())}
           >
-            →
+            <ChevronRightIcon size={17} />
           </button>
         </footer>
       )}
@@ -889,7 +938,6 @@ export function Reader({
         <NarrationPlayer
           state={speech}
           narrator={narrator.current}
-          automaticVoice={speechOptions.voiceId === null}
           openSettings={() =>
             setPanel(panel === 'narration' ? null : 'narration')
           }

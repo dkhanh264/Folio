@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
+import { CloseIcon, ImageIcon, TrashIcon } from './components/Icons'
 import { errorKey, libraryApi } from './ipc'
 import type { Book, BookStatus, BookUpdate, Collection } from './ipc.generated'
 
@@ -17,6 +18,7 @@ export function Modal({
   onClose: () => void
   children: ReactNode
 }) {
+  const { t } = useTranslation()
   const label = useId()
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -29,14 +31,29 @@ export function Modal({
       ref={ref}
       className="library-dialog"
       aria-labelledby={label}
+      onClick={(event) => {
+        if (!busy && event.target === event.currentTarget) onClose()
+      }}
       onCancel={(event) => {
         event.preventDefault()
         if (!busy) onClose()
       }}
     >
-      <h2 id={label} className="dialog-title">
-        {title}
-      </h2>
+      <div className="dialog-header">
+        <h2 id={label} className="dialog-title">
+          {title}
+        </h2>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label={t('close')}
+          title={t('close')}
+          disabled={busy}
+          onClick={onClose}
+        >
+          <CloseIcon size={16} />
+        </button>
+      </div>
       {children}
     </dialog>
   )
@@ -147,7 +164,7 @@ export function BookEditor({
           <fieldset className="collection-checks">
             <legend>{t('addToCollections')}</legend>
             {collections.map((collection) => (
-              <label key={collection.id}>
+              <label className="collection-chip" key={collection.id}>
                 <input
                   type="checkbox"
                   checked={draft.collectionIds.includes(collection.id)}
@@ -158,7 +175,7 @@ export function BookEditor({
                     setDraft({ ...draft, collectionIds })
                   }}
                 />
-                {collection.name}
+                <span>{collection.name}</span>
               </label>
             ))}
           </fieldset>
@@ -166,7 +183,7 @@ export function BookEditor({
         <div className="editor-actions">
           <button
             type="button"
-            className="button"
+            className="button ghost"
             disabled={busy}
             onClick={() =>
               void run(
@@ -175,6 +192,7 @@ export function BookEditor({
               )
             }
           >
+            <ImageIcon size={15} />
             {t('changeCover')}
           </button>
           <button
@@ -183,6 +201,7 @@ export function BookEditor({
             disabled={busy}
             onClick={() => setConfirm(true)}
           >
+            <TrashIcon size={15} />
             {t('deleteBook')}
           </button>
         </div>
@@ -195,11 +214,12 @@ export function BookEditor({
               disabled={busy}
               onClick={() => void run(() => libraryApi.deleteBook(book.id))}
             >
+              <TrashIcon size={15} />
               {t('deleteBook')}
             </button>
             <button
               type="button"
-              className="button"
+              className="button ghost"
               onClick={() => setConfirm(false)}
             >
               {t('cancel')}
@@ -214,7 +234,7 @@ export function BookEditor({
         <div className="dialog-actions">
           <button
             type="button"
-            className="button"
+            className="button ghost"
             disabled={busy}
             onClick={onClose}
           >
@@ -288,11 +308,12 @@ export function CollectionEditor({
                   })
                 }
               >
+                <TrashIcon size={15} />
                 {t('deleteCollection')}
               </button>
               <button
                 type="button"
-                className="button"
+                className="button ghost"
                 onClick={() => setConfirm(false)}
               >
                 {t('cancel')}
@@ -306,6 +327,7 @@ export function CollectionEditor({
                 disabled={busy}
                 onClick={() => setConfirm(true)}
               >
+                <TrashIcon size={15} />
                 {t('deleteCollection')}
               </button>
             </div>
@@ -313,7 +335,7 @@ export function CollectionEditor({
         <div className="dialog-actions">
           <button
             type="button"
-            className="button"
+            className="button ghost"
             disabled={busy}
             onClick={onClose}
           >

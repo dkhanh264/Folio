@@ -1,6 +1,15 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { BookGrid } from './BookGrid'
+import {
+  BrandMarkIcon,
+  CloseIcon,
+  FolderIcon,
+  LibraryIcon,
+  PlusIcon,
+  SearchIcon,
+  UploadIcon,
+} from './components/Icons'
 import { BookEditor, CollectionEditor, statuses } from './LibraryDialogs'
 import { errorKey, libraryApi } from './ipc'
 import { useLibrary } from './libraryStore'
@@ -59,11 +68,13 @@ function ImportStatus() {
                 : t('imported', { count: importSummary?.imported ?? 0 })}
             </strong>
             <button
-              className="text-button"
+              className="icon-button"
               type="button"
+              aria-label={t('close')}
+              title={t('close')}
               onClick={dismissImport}
             >
-              {t('close')}
+              <CloseIcon size={15} />
             </button>
           </div>
           {importSummary?.failures.length ? (
@@ -156,28 +167,50 @@ export function LibraryApp() {
   return (
     <div className="app-shell">
       <aside className="masthead">
-        <span className="brand">Folio</span>
+        <div className="brand-lockup">
+          <span className="brand-mark" aria-hidden="true">
+            <BrandMarkIcon size={18} />
+          </span>
+          <span className="brand">Folio</span>
+        </div>
         <nav className="library-nav" aria-label={t('library')}>
           <button
             type="button"
+            className="nav-item"
             aria-current={
               view === 'library' && !currentCollection ? 'page' : undefined
             }
             onClick={() => openLibrary(null)}
           >
-            {t('allBooks')}
+            <LibraryIcon size={16} />
+            <span>{t('allBooks')}</span>
           </button>
           <button
             type="button"
+            className="nav-item"
             aria-current={view === 'collections' ? 'page' : undefined}
             onClick={() => setView('collections')}
           >
-            {t('collections')}
+            <FolderIcon size={16} />
+            <span>{t('collections')}</span>
           </button>
           <div className="sidebar-collections">
+            <div className="nav-section-header">
+              <span className="nav-section-label">{t('collections')}</span>
+              <button
+                type="button"
+                className="nav-add-button"
+                aria-label={t('newCollection')}
+                title={t('newCollection')}
+                onClick={() => setEditor({ kind: 'collection', value: null })}
+              >
+                <PlusIcon size={14} />
+              </button>
+            </div>
             {collections.map((collection) => (
               <button
                 type="button"
+                className="nav-item"
                 key={collection.id}
                 aria-current={
                   view === 'library' && collection.id === currentCollection?.id
@@ -186,7 +219,8 @@ export function LibraryApp() {
                 }
                 onClick={() => openLibrary(collection.id)}
               >
-                {collection.name}
+                <span>{collection.name}</span>
+                <span className="nav-count">{collection.bookCount}</span>
               </button>
             ))}
           </div>
@@ -195,10 +229,10 @@ export function LibraryApp() {
 
       <main className="library-main">
         <header className="library-header">
-          <div>
+          <div className="library-title-group">
             <h1>{title}</h1>
             {view === 'library' && snapshot && (
-              <p className="muted">
+              <p className="library-count muted">
                 {t('bookCount', { count: snapshot.books.length })}
               </p>
             )}
@@ -210,14 +244,15 @@ export function LibraryApp() {
                 className="button primary"
                 onClick={() => setEditor({ kind: 'collection', value: null })}
               >
-                + {t('newCollection')}
+                <PlusIcon size={15} />
+                {t('newCollection')}
               </button>
             ) : (
               <>
                 {currentCollection && (
                   <button
                     type="button"
-                    className="button"
+                    className="button ghost"
                     onClick={() =>
                       setEditor({
                         kind: 'collection',
@@ -234,7 +269,8 @@ export function LibraryApp() {
                   disabled={picking}
                   onClick={() => void pick()}
                 >
-                  + {t('importEpubs')}
+                  <PlusIcon size={15} />
+                  {t('importEpubs')}
                 </button>
               </>
             )}
@@ -246,7 +282,7 @@ export function LibraryApp() {
           <div className="load-error" role="alert">
             <span>{t(errorKey(loadError))}</span>
             <button
-              className="button"
+              className="button ghost"
               type="button"
               onClick={() => void refresh()}
             >
@@ -266,14 +302,19 @@ export function LibraryApp() {
                   type="button"
                   onClick={() => openLibrary(collection.id)}
                 >
-                  <strong>{collection.name}</strong>
-                  <span className="muted">
-                    {t('bookCount', { count: collection.bookCount })}
+                  <span className="collection-icon" aria-hidden="true">
+                    <FolderIcon size={18} />
+                  </span>
+                  <span className="collection-meta">
+                    <strong>{collection.name}</strong>
+                    <span className="muted">
+                      {t('bookCount', { count: collection.bookCount })}
+                    </span>
                   </span>
                 </button>
                 <button
                   type="button"
-                  className="button"
+                  className="button ghost"
                   onClick={() =>
                     setEditor({ kind: 'collection', value: collection })
                   }
@@ -286,47 +327,64 @@ export function LibraryApp() {
         ) : (
           <>
             <section className="library-filters" aria-label={t('filter')}>
-              <input
-                type="search"
-                aria-label={t('search')}
-                placeholder={t('search')}
-                value={filter.query}
-                onChange={(event) => setFilter({ query: event.target.value })}
-              />
-              <select
-                aria-label={t('sort')}
-                value={filter.sort}
-                onChange={(event) => {
-                  const sort = sorts.find(
-                    (value) => value === event.target.value,
-                  )
-                  if (sort) setFilter({ sort })
-                }}
-              >
-                {sorts.map((sort) => (
-                  <option key={sort} value={sort}>
-                    {t(sort)}
-                  </option>
-                ))}
-              </select>
-              <select
-                aria-label={t('filter')}
-                value={filter.status ?? ''}
-                onChange={(event) =>
-                  setFilter({
-                    status:
-                      statuses.find((value) => value === event.target.value) ??
-                      null,
-                  })
-                }
-              >
-                <option value="">{t('allStatuses')}</option>
-                {statuses.map((status) => (
-                  <option key={status} value={status}>
-                    {t(status)}
-                  </option>
-                ))}
-              </select>
+              <div className="search-field">
+                <SearchIcon size={15} className="search-icon" />
+                <input
+                  type="search"
+                  aria-label={t('search')}
+                  placeholder={t('search')}
+                  value={filter.query}
+                  onChange={(event) => setFilter({ query: event.target.value })}
+                />
+              </div>
+              <div className="filter-controls">
+                <div
+                  className="status-pills"
+                  role="group"
+                  aria-label={t('filter')}
+                >
+                  <button
+                    type="button"
+                    className="status-pill"
+                    aria-pressed={filter.status === null}
+                    onClick={() => setFilter({ status: null })}
+                  >
+                    {t('allStatuses')}
+                  </button>
+                  {statuses.map((status) => (
+                    <button
+                      key={status}
+                      type="button"
+                      className="status-pill"
+                      aria-pressed={filter.status === status}
+                      onClick={() =>
+                        setFilter({
+                          status: filter.status === status ? null : status,
+                        })
+                      }
+                    >
+                      {t(status)}
+                    </button>
+                  ))}
+                </div>
+                <select
+                  className="select-field"
+                  aria-label={t('sort')}
+                  value={filter.sort}
+                  onChange={(event) => {
+                    const sort = sorts.find(
+                      (value) => value === event.target.value,
+                    )
+                    if (sort) setFilter({ sort })
+                  }}
+                >
+                  {sorts.map((sort) => (
+                    <option key={sort} value={sort}>
+                      {t(sort)}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </section>
             {snapshot ? (
               snapshot.books.length > 0 ? (
@@ -343,7 +401,9 @@ export function LibraryApp() {
                 />
               ) : (
                 <section className="empty-library">
-                  <div className="book-mark" aria-hidden="true" />
+                  <div className="empty-icon" aria-hidden="true">
+                    <BrandMarkIcon size={26} />
+                  </div>
                   <h2 className="empty-title">
                     {t(
                       filter.query || filter.status
@@ -362,6 +422,17 @@ export function LibraryApp() {
                       )}
                     </p>
                   )}
+                  {!filter.query && !filter.status && !currentCollection && (
+                    <button
+                      type="button"
+                      className="button primary"
+                      disabled={picking}
+                      onClick={() => void pick()}
+                    >
+                      <PlusIcon size={15} />
+                      {t('importEpubs')}
+                    </button>
+                  )}
                 </section>
               )
             ) : (
@@ -376,7 +447,10 @@ export function LibraryApp() {
       </main>
       {isDragging && (
         <div className="drop-overlay" role="status">
-          <div>{t('dropEpubs')}</div>
+          <div className="drop-card">
+            <UploadIcon size={28} />
+            <span>{t('dropEpubs')}</span>
+          </div>
         </div>
       )}
       {book && (
