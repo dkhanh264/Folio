@@ -1,5 +1,13 @@
-import { useTranslation } from 'react-i18next'
 import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import {
+  PauseIcon,
+  PlayIcon,
+  SkipBackIcon,
+  SkipForwardIcon,
+  SlidersIcon,
+  StopIcon,
+} from '../components/Icons'
 import { errorKey, speechApi } from '../ipc'
 import type { SpeechVoice, VoiceLibrary } from '../ipc.generated'
 import type { NarrationOptions, NarrationState, Narrator } from './narration'
@@ -15,17 +23,24 @@ export function NarrationPlayer({
 }) {
   const { t } = useTranslation()
   const { sentence, voice, status } = state
+  const playPauseLabel = t(
+    status === 'paused' ? 'speech.resume' : 'speech.pause',
+  )
   return (
     <section className="reader-narration" aria-label={t('speech.player')}>
       <div className="narration-details">
-        <strong>{sentence?.chapter || t('speech.readAloud')}</strong>
-        {voice && (
-          <span className="narration-voice" title={voice.language}>
-            {voice.name}
-          </span>
-        )}
+        <div className="narration-header">
+          <strong>{sentence?.chapter || t('speech.readAloud')}</strong>
+          {voice && (
+            <span className="narration-voice" title={voice.language}>
+              {voice.name}
+            </span>
+          )}
+        </div>
         {status === 'loading' && (
-          <span role="status">{t('speech.loading')}</span>
+          <span className="narration-status" role="status">
+            {t('speech.loading')}
+          </span>
         )}
         {sentence && (
           <span className="narration-sentence">{sentence.text}</span>
@@ -33,38 +48,56 @@ export function NarrationPlayer({
       </div>
       <div className="narration-buttons">
         <button
-          className="button"
+          className="icon-button"
           type="button"
           disabled={!sentence}
+          aria-label={t('speech.previousSentence')}
+          title={t('speech.previousSentence')}
           onClick={() => void narrator?.step('sentence', -1)}
         >
-          {t('speech.previousSentence')}
+          <SkipBackIcon size={16} />
         </button>
         <button
-          className="button primary"
+          className="icon-button narration-play"
           type="button"
           disabled={status === 'loading'}
+          aria-label={playPauseLabel}
+          title={playPauseLabel}
           onClick={() => void narrator?.playPause()}
         >
-          {t(status === 'paused' ? 'speech.resume' : 'speech.pause')}
+          {status === 'paused' ? (
+            <PlayIcon size={16} />
+          ) : (
+            <PauseIcon size={16} />
+          )}
         </button>
         <button
-          className="button"
+          className="icon-button"
           type="button"
           disabled={!sentence}
+          aria-label={t('speech.nextSentence')}
+          title={t('speech.nextSentence')}
           onClick={() => void narrator?.step('sentence', 1)}
         >
-          {t('speech.nextSentence')}
+          <SkipForwardIcon size={16} />
         </button>
         <button
-          className="button"
+          className="icon-button"
           type="button"
+          aria-label={t('speech.options')}
+          title={t('speech.options')}
+          onClick={openSettings}
+        >
+          <SlidersIcon size={16} />
+        </button>
+        <button
+          className="icon-button"
+          type="button"
+          aria-label={t('speech.stop')}
+          title={t('speech.stop')}
           onClick={() => narrator?.stop()}
         >
-          {t('speech.stop')}
-        </button>
-        <button className="button" type="button" onClick={openSettings}>
-          {t('speech.options')}
+          <StopIcon size={16} />
         </button>
       </div>
     </section>
@@ -117,10 +150,11 @@ export function NarrationSettings({
   return (
     <div className="reader-options">
       {chosen && (
-        <>
-          <label>
-            {t('speech.voice')}
+        <div className="option-group">
+          <label className="option-group">
+            <span className="option-label">{t('speech.voice')}</span>
             <select
+              aria-label={t('speech.voice')}
               value={chosen.id}
               onChange={(event) =>
                 change({ ...options, voiceId: event.target.value })
@@ -133,29 +167,31 @@ export function NarrationSettings({
               ))}
             </select>
           </label>
-          <button
-            className="button"
-            type="button"
-            onClick={() =>
-              void narrator?.preview(
-                'Xin chào. Mời bạn nghe thử giọng đọc tiếng Việt.',
-              )
-            }
-          >
-            {t('speech.preview')}
-          </button>
-          <button
-            className="button"
-            type="button"
-            disabled={importState?.status === 'busy'}
-            onClick={() => void importVoice()}
-          >
-            {t(
-              importState?.status === 'busy'
-                ? 'speech.importingVoice'
-                : 'speech.importVoice',
-            )}
-          </button>
+          <div className="narration-actions-row">
+            <button
+              className="button"
+              type="button"
+              onClick={() =>
+                void narrator?.preview(
+                  'Xin chào. Mời bạn nghe thử giọng đọc tiếng Việt.',
+                )
+              }
+            >
+              {t('speech.preview')}
+            </button>
+            <button
+              className="button"
+              type="button"
+              disabled={importState?.status === 'busy'}
+              onClick={() => void importVoice()}
+            >
+              {t(
+                importState?.status === 'busy'
+                  ? 'speech.importingVoice'
+                  : 'speech.importVoice',
+              )}
+            </button>
+          </div>
           {importState?.status === 'imported' && (
             <p role="status">
               {t('speech.voiceImported', { name: importState.name })}
@@ -164,7 +200,7 @@ export function NarrationSettings({
           {importState?.status === 'error' && (
             <p role="alert">{t(importState.key)}</p>
           )}
-        </>
+        </div>
       )}
       {(zeroTtsDownloadable || chosen) && (
         <section className="reader-voice-pack" aria-busy={downloadBusy}>
@@ -190,9 +226,10 @@ export function NarrationSettings({
           )}
         </section>
       )}
-      <label>
-        {t('speech.rate')}
+      <label className="option-group">
+        <span className="option-label">{t('speech.rate')}</span>
         <select
+          aria-label={t('speech.rate')}
           value={options.rate}
           onChange={(event) =>
             change({ ...options, rate: Number(event.target.value) })
@@ -205,9 +242,10 @@ export function NarrationSettings({
           ))}
         </select>
       </label>
-      <label>
-        {t('speech.sleep')}
+      <label className="option-group">
+        <span className="option-label">{t('speech.sleep')}</span>
         <select
+          aria-label={t('speech.sleep')}
           value={
             options.stopAtChapter ? 'chapter' : (options.stopAfterMinutes ?? '')
           }
@@ -230,16 +268,19 @@ export function NarrationSettings({
           <option value="chapter">{t('speech.endChapter')}</option>
         </select>
       </label>
-      <label className="reader-checkbox">
-        <input
-          type="checkbox"
-          checked={options.follow}
-          onChange={(event) =>
-            change({ ...options, follow: event.target.checked })
-          }
-        />
-        {t('speech.follow')}
-      </label>
+      <div className="option-group">
+        <label className="reader-toggle">
+          <span>{t('speech.follow')}</span>
+          <input
+            type="checkbox"
+            checked={options.follow}
+            onChange={(event) =>
+              change({ ...options, follow: event.target.checked })
+            }
+          />
+          <span className="toggle-track" aria-hidden="true" />
+        </label>
+      </div>
       <div className="narration-seek">
         <button
           className="button"

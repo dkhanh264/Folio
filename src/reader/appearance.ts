@@ -24,11 +24,11 @@ export const defaultSettings: ReaderSettings = {
 }
 
 export const appearance = {
-  light: { paper: '#fffcf6', ink: '#292421', link: '#8c3528', dark: false },
-  sepia: { paper: '#f1e2c6', ink: '#3c2d22', link: '#833f24', dark: false },
-  gray: { paper: '#e3e3e1', ink: '#252828', link: '#315565', dark: false },
-  dark: { paper: '#211e1b', ink: '#f4eadd', link: '#f4a48f', dark: true },
-  black: { paper: '#090909', ink: '#f0efea', link: '#f9a992', dark: true },
+  light: { paper: '#ffffff', ink: '#18181b', link: '#2563eb', dark: false },
+  sepia: { paper: '#f6efe2', ink: '#2f261e', link: '#8a4b26', dark: false },
+  gray: { paper: '#e6e7e9', ink: '#1f2328', link: '#2c5282', dark: false },
+  dark: { paper: '#161618', ink: '#ececef', link: '#93c5fd', dark: true },
+  black: { paper: '#050506', ink: '#e8e8ec', link: '#93c5fd', dark: true },
 }
 
 type Palette = (typeof appearance)[Exclude<ReaderTheme, 'system'>]

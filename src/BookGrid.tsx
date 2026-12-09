@@ -1,8 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useTranslation } from 'react-i18next'
+import { MoreHorizontalIcon } from './components/Icons'
 import { libraryApi } from './ipc'
 import type { Book } from './ipc.generated'
+
+const GRID_GAP = 24
+const MIN_CARD_WIDTH = 156
+const MAX_CARD_WIDTH = 196
+const META_ALLOWANCE = 66
 
 function BookCard({
   book,
@@ -43,8 +49,8 @@ function BookCard({
         onClick={() => open(book.id)}
         aria-label={t('reader.open', { title: book.title })}
       >
-        <span className="book-cover" aria-hidden="true">
-          <span className="cover-fallback">
+        <span className="book-cover">
+          <span className="cover-fallback" aria-hidden="true">
             <span className="cover-title">{book.title}</span>
             <span className="cover-author">{author}</span>
           </span>
@@ -57,42 +63,44 @@ function BookCard({
               onError={() => setCover(null)}
             />
           )}
+          {progress > 0 && (
+            <>
+              <span className="book-progress-bar" aria-hidden="true">
+                <span
+                  className="book-progress-fill"
+                  style={{ width: `${progress}%` }}
+                />
+              </span>
+              <span
+                className="book-progress-badge"
+                role="img"
+                aria-label={t('bookProgress', { progress })}
+              >
+                {progress}%
+              </span>
+            </>
+          )}
         </span>
-        {progress > 0 && (
-          <span
-            className="book-progress"
-            role="img"
-            aria-label={t('bookProgress', { progress })}
-          >
-            <svg viewBox="0 0 36 36" aria-hidden="true">
-              <circle cx="18" cy="18" r="15" className="ring-track" />
-              <circle
-                cx="18"
-                cy="18"
-                r="15"
-                pathLength="100"
-                strokeDasharray={`${progress} 100`}
-                className="ring-fill"
-              />
-            </svg>
+      </button>
+      <div className="book-meta">
+        <div className="book-meta-text">
+          <span className="book-title" title={book.title}>
+            {book.title}
           </span>
-        )}
-        <span className="book-title" title={book.title}>
-          {book.title}
-        </span>
-        <span className="book-author" title={author}>
-          {author}
-        </span>
-      </button>
-      <button
-        className="book-details-button"
-        type="button"
-        aria-label={t('detailsFor', { title: book.title })}
-        title={t('bookDetails')}
-        onClick={() => details(book.id)}
-      >
-        …
-      </button>
+          <span className="book-author" title={author}>
+            {author}
+          </span>
+        </div>
+        <button
+          className="book-details-button icon-button"
+          type="button"
+          aria-label={t('detailsFor', { title: book.title })}
+          title={t('bookDetails')}
+          onClick={() => details(book.id)}
+        >
+          <MoreHorizontalIcon size={16} />
+        </button>
+      </div>
     </div>
   )
 }
@@ -108,16 +116,33 @@ export function BookGrid({
 }) {
   const { t } = useTranslation()
   const scroll = useRef<HTMLDivElement>(null)
-  const [columns, setColumns] = useState(2)
+  const [{ columns, rowHeight }, setLayout] = useState({
+    columns: 2,
+    rowHeight: Math.ceil(176 * 1.5 + META_ALLOWANCE),
+  })
 
   useEffect(() => {
     const element = scroll.current
     if (!element) return
     const observer = new ResizeObserver(([entry]) => {
-      if (entry)
-        setColumns(
-          Math.max(1, Math.floor((entry.contentRect.width + 22) / 166)),
-        )
+      if (!entry) return
+      const width = entry.contentRect.width
+      if (width <= 0) return
+      const nextColumns = Math.max(
+        1,
+        Math.floor((width + GRID_GAP) / (MIN_CARD_WIDTH + GRID_GAP)),
+      )
+      const cardWidth = Math.min(
+        MAX_CARD_WIDTH,
+        (width - (nextColumns - 1) * GRID_GAP) / nextColumns,
+      )
+      const coverHeight = cardWidth * 1.5
+      const nextRowHeight = Math.ceil(coverHeight + META_ALLOWANCE)
+      setLayout((prev) =>
+        prev.columns === nextColumns && prev.rowHeight === nextRowHeight
+          ? prev
+          : { columns: nextColumns, rowHeight: nextRowHeight },
+      )
     })
     observer.observe(element)
     return () => observer.disconnect()
@@ -126,9 +151,13 @@ export function BookGrid({
   const rows = useVirtualizer({
     count: Math.ceil(books.length / columns),
     getScrollElement: () => scroll.current,
-    estimateSize: () => 278,
+    estimateSize: () => rowHeight,
     overscan: 2,
   })
+
+  useEffect(() => {
+    rows.measure()
+  }, [rows, rowHeight])
 
   return (
     <div className="book-scroll" ref={scroll} aria-label={t('allBooks')}>
