@@ -25,6 +25,8 @@ mod pcm_player;
 mod pcm_player;
 #[cfg(folio_narration)]
 mod text_norm;
+#[cfg(any(windows, target_os = "linux"))]
+mod vieneu;
 #[cfg(folio_narration)]
 mod zero_text;
 #[cfg(any(windows, target_os = "linux"))]
@@ -36,7 +38,7 @@ mod zero_tts;
 fn unavailable() -> LibraryError {
     LibraryError::new(
         ErrorCode::SpeechUnavailable,
-        "ZeroTTS reading is unavailable on this device",
+        "Offline reading is unavailable on this device",
     )
 }
 
@@ -88,6 +90,27 @@ pub async fn speech_download_zero_tts(
     #[cfg(not(folio_narration))]
     {
         let _ = state;
+        Err(unavailable())
+    }
+}
+
+#[tauri::command]
+pub async fn speech_download_vieneu(
+    state: State<'_, SpeechEngine>,
+    model: VieNeuModel,
+) -> LibraryResult<VoiceLibrary> {
+    #[cfg(any(windows, target_os = "linux"))]
+    {
+        let store = state.voice_resources().ok_or_else(unavailable)?;
+        crate::background(move || {
+            store.install_vieneu(model)?;
+            Ok(engine::voices(Some(&store)))
+        })
+        .await
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = (state, model);
         Err(unavailable())
     }
 }

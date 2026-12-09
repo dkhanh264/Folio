@@ -73,7 +73,7 @@ const resources = {
         unexpected: 'Folio could not complete the operation. Try again.',
         invalidPosition: 'Folio could not save this position in the book.',
         invalidAnnotation: 'Folio could not save this mark.',
-        speechUnavailable: 'ZeroTTS reading is unavailable on this device.',
+        speechUnavailable: 'Offline reading is unavailable on this device.',
         speechFailed:
           'Folio could not play this voice. Try another voice or check your audio output.',
         zeroTtsUnavailable:
@@ -156,7 +156,7 @@ const resources = {
         invalidPosition: 'Folio không lưu được vị trí này trong sách.',
         invalidAnnotation: 'Folio không lưu được dấu này.',
         speechUnavailable:
-          'Tính năng đọc bằng ZeroTTS chưa khả dụng trên thiết bị này.',
+          'Tính năng đọc to ngoại tuyến chưa khả dụng trên thiết bị này.',
         speechFailed:
           'Folio không phát được giọng này. Hãy thử giọng khác hoặc kiểm tra thiết bị âm thanh.',
         zeroTtsUnavailable:

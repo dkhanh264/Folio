@@ -31,7 +31,11 @@ export function defaultNarrationOptions(): NarrationOptions {
   let voiceId = defaultVoice
   try {
     const storedVoice = localStorage.getItem(voicePreference)
-    if (storedVoice?.startsWith('zerotts:int8:')) voiceId = storedVoice
+    if (
+      storedVoice &&
+      /^(zerotts:int8:|vieneu:v3(turbo|nano):)/.test(storedVoice)
+    )
+      voiceId = storedVoice
   } catch {
     // The selection still works for this reader if storage is unavailable.
   }

@@ -140,17 +140,19 @@ pub struct Synthesizer {
 
 impl Synthesizer {
     pub fn open(
-        runtime: &Runtime,
-        model: &Path,
-        imported: &Path,
+        store: &super::packs::VoicePacks,
+        vieneu: Option<crate::model::VieNeuModel>,
         released: &AtomicBool,
     ) -> Result<Self, String> {
         if released.load(Ordering::Relaxed) {
-            return Err("ZeroTTS worker released".into());
+            return Err("Speech worker released".into());
         }
-        let mut child = runtime
-            .command("serve", model)
-            .arg(imported)
+        let model = vieneu.map_or_else(|| store.zero_tts(), |id| store.vieneu(id));
+        let action = vieneu.map_or("serve", |id| id.mode());
+        let mut child = store
+            .runtime()
+            .command(action, &model)
+            .arg(store.imported_root())
             .arg("--verify-pack")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -164,9 +166,12 @@ impl Synthesizer {
             input,
             replies,
         };
-        super::packs::verify_zero_tts(model)?;
+        match vieneu {
+            Some(id) => super::packs::verify_vieneu(id, &model)?,
+            None => super::packs::verify_zero_tts(&model)?,
+        }
         if released.load(Ordering::Relaxed) {
-            return Err("ZeroTTS worker released".into());
+            return Err("Speech worker released".into());
         }
         engine
             .input
@@ -207,7 +212,8 @@ impl Synthesizer {
                 }
             })
             .map_err(|error| error.to_string())?;
-        let deadline = Instant::now() + Duration::from_secs(45);
+        let deadline =
+            Instant::now() + Duration::from_secs(if vieneu.is_some() { 120 } else { 45 });
         while !released.load(Ordering::Relaxed) && Instant::now() < deadline {
             match engine.replies.recv_timeout(Duration::from_millis(50)) {
                 Ok(Reply::Ready) => return Ok(engine),
@@ -216,7 +222,7 @@ impl Synthesizer {
                 _ => break,
             }
         }
-        Err("ZeroTTS did not start".into())
+        Err("Speech worker did not start".into())
     }
 
     pub fn is_running(&mut self) -> bool {
@@ -242,24 +248,24 @@ impl Synthesizer {
             return Err("No text to speak".into());
         }
         if cancelled.load(Ordering::Relaxed) || released.load(Ordering::Relaxed) {
-            return Err("ZeroTTS request cancelled".into());
+            return Err("Speech request cancelled".into());
         }
         self.send(serde_json::json!({ "type": "read", "voice": voice, "sentence": sentence, "source": text }))?;
         let mut cancel_sent = false;
         let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             if released.load(Ordering::Relaxed) {
-                return Err("ZeroTTS worker released".into());
+                return Err("Speech worker released".into());
             }
             match self.replies.recv_timeout(Duration::from_millis(50)) {
                 Ok(Reply::Wave(wave)) => return Ok(wave),
                 Ok(Reply::Error(error)) => return Err(error),
                 Ok(Reply::Ready) | Err(RecvTimeoutError::Disconnected) => {
-                    return Err("ZeroTTS worker stopped".into());
+                    return Err("Speech worker stopped".into());
                 }
                 Err(RecvTimeoutError::Timeout) if Instant::now() >= deadline => {
                     let _ = self.child.kill();
-                    return Err("ZeroTTS did not finish the sentence".into());
+                    return Err("Speech worker did not finish the sentence".into());
                 }
                 Err(RecvTimeoutError::Timeout) => {}
             }

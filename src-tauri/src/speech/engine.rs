@@ -21,7 +21,8 @@ const PREPARATION_LEASE: Duration = Duration::from_secs(25);
 
 pub fn voices(pack: Option<&VoicePacks>) -> VoiceLibrary {
     let installed = pack.filter(|pack| verify_zero_tts(&pack.zero_tts()).is_ok());
-    VoiceLibrary {
+    let library = VoiceLibrary {
+        vie_neu_downloadable: Vec::new(),
         voices: if let Some(pack) = installed {
             neural::Voice::catalog()
                 .chain(pack.imported_voices())
@@ -30,7 +31,22 @@ pub fn voices(pack: Option<&VoicePacks>) -> VoiceLibrary {
             Vec::new()
         },
         zero_tts_downloadable: !cfg!(target_os = "ios") && pack.is_some() && installed.is_none(),
+    };
+    #[cfg(any(windows, target_os = "linux"))]
+    if let Some(store) = pack {
+        let mut library = library;
+        for model in VieNeuModel::ALL {
+            if super::packs::verify_vieneu(model, &store.vieneu(model)).is_ok() {
+                library
+                    .voices
+                    .extend(model.presets().iter().map(|name| model.describe(name)));
+            } else {
+                library.vie_neu_downloadable.push(model);
+            }
+        }
+        return library;
     }
+    library
 }
 
 pub struct SpeechEngine {
@@ -131,6 +147,8 @@ impl SpeechEngine {
                 .and_then(|packs| packs.imported_voice(key))
                 .map(neural::Voice::Imported)
                 .ok_or_else(|| failed("Imported ZeroTTS voice is unavailable"))
+        } else if id.starts_with("vieneu:") {
+            neural::Voice::from_id(id).ok_or_else(|| failed("Unknown VieNeu voice"))
         } else {
             Ok(neural::Voice::from_id(id).unwrap_or_default())
         }
@@ -226,6 +244,7 @@ impl Session {
     fn matches_preparation(&self, id: &str, batch: &SpeechBatch, voice: &neural::Voice) -> bool {
         self.events.is_none()
             && self.id == id
+            && self.voice.vieneu() == voice.vieneu()
             && self.voice.key() == voice.key()
             && self.queue.len() <= batch.sentences.len()
             && self
@@ -306,19 +325,29 @@ fn prepare_neural(session: &mut Session, worker: &neural::Worker, sender: &Sende
     }
 }
 
-fn offline_error(detail: impl ToString) -> LibraryError {
-    LibraryError::new(ErrorCode::ZeroTtsUnavailable, detail.to_string())
-}
-
-fn open_player(rate: f64, serial: &mut u64, sender: &Sender<Message>) -> LibraryResult<PcmPlayer> {
+fn open_player(
+    session: &Session,
+    serial: &mut u64,
+    sender: &Sender<Message>,
+) -> LibraryResult<PcmPlayer> {
     *serial += 1;
     let generation = *serial;
     let commands = sender.clone();
-    let mut playback = PcmPlayer::new(generation, 8, move |event| {
-        let _ = commands.send(Message::PcmPlayback(generation, event));
-    })
+    let mut playback = PcmPlayer::new(
+        generation,
+        8,
+        #[cfg(target_os = "linux")]
+        if session.voice.vieneu() == Some(VieNeuModel::Nano) {
+            24_000
+        } else {
+            48_000
+        },
+        move |event| {
+            let _ = commands.send(Message::PcmPlayback(generation, event));
+        },
+    )
     .map_err(failed)?;
-    playback.set_rate(rate);
+    playback.set_rate(session.options.rate);
     Ok(playback)
 }
 
@@ -338,14 +367,22 @@ fn refill_neural(
         {
             break;
         }
+        let offline_error = |detail: String| {
+            let code = if current.voice.vieneu().is_some() {
+                ErrorCode::SpeechFailed
+            } else {
+                ErrorCode::ZeroTtsUnavailable
+            };
+            LibraryError::new(code, detail)
+        };
         let wave = current
             .prepared
             .remove(&sentence.id)
             .flatten()
-            .ok_or_else(|| offline_error("Offline waveform is missing"))?
+            .ok_or_else(|| offline_error("Offline waveform is missing".into()))?
             .map_err(offline_error)?;
         if current.neural.is_none() {
-            current.neural = Some(open_player(current.options.rate, serial, sender)?);
+            current.neural = Some(open_player(current, serial, sender)?);
         }
         let sentence = current.queue.pop_front().expect("queued sentence");
         current
@@ -464,7 +501,7 @@ fn run(receiver: Receiver<Message>, sender: Sender<Message>, mut worker: neural:
             if !next.queue.is_empty() {
                 // Open the audio device while ZeroTTS prepares the first wave.
                 prepare_neural(&mut next, &worker, &sender);
-                match open_player(next.options.rate, &mut serial, &sender) {
+                match open_player(&next, &mut serial, &sender) {
                     Ok(player) => next.neural = Some(player),
                     Err(error) => {
                         eprintln!("Folio playback: {error}");
@@ -687,5 +724,14 @@ mod tests {
         assert!(!prepared.matches_preparation("later", &upcoming, &voice));
         assert!(!prepared.matches_preparation("run", &upcoming, &other));
         assert!(!prepared.matches_preparation("run", &batch("Nội dung đã đổi."), &voice));
+        #[cfg(any(windows, target_os = "linux"))]
+        {
+            let turbo = neural::Voice::from_id("vieneu:v3turbo:Mai Anh").unwrap();
+            let nano = neural::Voice::from_id("vieneu:v3nano:Mai Anh").unwrap();
+            let mut prepared = prepared;
+            prepared.voice = turbo.clone();
+            assert!(prepared.matches_preparation("run", &upcoming, &turbo));
+            assert!(!prepared.matches_preparation("run", &upcoming, &nano));
+        }
     }
 }

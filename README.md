@@ -1,6 +1,6 @@
 # Folio
 
-Folio là ứng dụng đọc EPUB cho Windows, NixOS và iPhone. Bản Windows và NixOS hỗ trợ đọc to ngoại tuyến bằng ZeroTTS INT8.
+Folio là ứng dụng đọc EPUB cho Windows, NixOS và iPhone. Bản Windows và NixOS hỗ trợ đọc to ngoại tuyến bằng ZeroTTS INT8, VieNeu-TTS v3 Turbo và VieNeu-TTS v3 Nano.
 
 ## Dùng thư viện
 
@@ -12,7 +12,7 @@ Bôi chọn một đoạn để tô một trong năm màu, gạch chân, ghi ch�
 
 Trên Windows và NixOS, bấm **Đọc to** để nghe từ câu đầu tiên đang hiển thị, hoặc bôi chọn chữ rồi bấm **Đọc từ đây**. Folio đánh dấu câu và từ đang đọc, rồi tự lật trang. Mở **Tùy chọn đọc to** để đổi giọng, thử giọng, đổi tốc độ hoặc đặt hẹn giờ. [Giọng đọc và nguồn gói cài](docs/VOICES.md)
 
-Mở **Giọng đọc → Tải ZeroTTS INT8** để cài tám giọng tiếng Việt. Folio mặc định dùng giọng **Mai Chi** và nhớ giọng ZeroTTS bạn chọn. Folio cần mạng để tải gói lần đầu, sau đó dùng CPU của máy để tạo âm thanh.
+Trong **Giọng đọc**, tải gói bạn muốn dùng rồi chọn giọng và bấm **Nghe thử giọng**. ZeroTTS INT8 có tám giọng. VieNeu-TTS v3 Turbo có 25 giọng và v3 Nano có 11 giọng. Mỗi gói tải độc lập một lần. Folio lưu lựa chọn và đọc bằng CPU ngay cả khi ngoại tuyến.
 
 ## Phát triển
 

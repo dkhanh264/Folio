@@ -48,7 +48,7 @@ stdenvNoCC.mkDerivation {
   installCheckPhase = ''
     runHook preInstallCheck
     cd "$out/share/folio/zero-tts"
-    ./python3 -B -c 'from zerotts import ZeroTTS; from onnxruntime.quantization import quantize_dynamic; from vi_alignment import VietnameseAlignment; VietnameseAlignment()'
+    ./python3 -B -c 'from zerotts import ZeroTTS; from vieneu.v3turbo import V3TurboVieNeuTTS; from vieneu.v3nano import V3NanoVieNeuTTS; from onnxruntime.quantization import quantize_dynamic; from vi_alignment import VietnameseAlignment; VietnameseAlignment()'
     runHook postInstallCheck
   '';
 }

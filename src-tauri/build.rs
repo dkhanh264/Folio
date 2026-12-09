@@ -36,6 +36,7 @@ fn main() {
         "delete_annotation",
         "speech_voices",
         "speech_download_zero_tts",
+        "speech_download_vieneu",
         "speech_import_voice",
         "speech_prepare",
         "speech_start",

@@ -1,5 +1,5 @@
 use super::{packs::VoicePacks, zero_text::PRESETS, zero_tts};
-use crate::model::SpeechVoice;
+use crate::model::{SpeechVoice, VieNeuModel};
 use sha2::{Digest, Sha256};
 use std::{
     fs::File,
@@ -19,6 +19,8 @@ pub(super) const ZERO_TTS: &str = "zerotts:int8:";
 pub enum Voice {
     Preset(usize),
     Imported(SpeechVoice),
+    #[cfg(any(windows, target_os = "linux"))]
+    VieNeu(VieNeuModel, &'static str),
 }
 
 impl Default for Voice {
@@ -29,6 +31,10 @@ impl Default for Voice {
 
 impl Voice {
     pub fn from_id(id: &str) -> Option<Self> {
+        #[cfg(any(windows, target_os = "linux"))]
+        if let Some((model, preset)) = VieNeuModel::from_voice_id(id) {
+            return Some(Self::VieNeu(model, preset));
+        }
         let preset = id.strip_prefix(ZERO_TTS)?;
         PRESETS
             .iter()
@@ -51,6 +57,8 @@ impl Voice {
                 }
             }
             Self::Imported(voice) => voice.clone(),
+            #[cfg(any(windows, target_os = "linux"))]
+            Self::VieNeu(model, name) => model.describe(name),
         }
     }
 
@@ -59,9 +67,19 @@ impl Voice {
             .filter(|id| id.starts_with("custom-"))
     }
 
+    pub fn vieneu(&self) -> Option<VieNeuModel> {
+        match self {
+            #[cfg(any(windows, target_os = "linux"))]
+            Self::VieNeu(model, _) => Some(*model),
+            _ => None,
+        }
+    }
+
     pub(super) fn key(&self) -> &str {
         match self {
             Self::Preset(index) => PRESETS[*index].0,
+            #[cfg(any(windows, target_os = "linux"))]
+            Self::VieNeu(_, name) => name,
             Self::Imported(voice) => Self::custom_key(&voice.id).expect("imported ZeroTTS ID"),
         }
     }
@@ -150,10 +168,10 @@ impl Worker {
 pub fn start(store: Arc<VoicePacks>) -> Option<Worker> {
     let (sender, receiver) = mpsc::channel();
     std::thread::Builder::new()
-        .name("folio-zerotts".into())
+        .name("folio-speech".into())
         .spawn(move || {
             let mut model: Option<zero_tts::Synthesizer> = None;
-            let pack = store.zero_tts();
+            let mut loaded_vieneu = None;
             while let Ok(request) = receiver.recv() {
                 let Request::Generate(job, released) = request else {
                     #[cfg(target_os = "ios")]
@@ -172,18 +190,19 @@ pub fn start(store: Arc<VoicePacks>) -> Option<Worker> {
                 if cancelled() {
                     continue;
                 }
-                if model.as_mut().is_some_and(|engine| !engine.is_running()) {
+                let vieneu = job.voice.vieneu();
+                if loaded_vieneu != vieneu
+                    || model.as_mut().is_some_and(|engine| !engine.is_running())
+                {
                     model = None;
                 }
                 if model.is_none() {
-                    let opened = zero_tts::Synthesizer::open(
-                        store.runtime(),
-                        &pack,
-                        &store.imported_root(),
-                        &released,
-                    );
+                    let opened = zero_tts::Synthesizer::open(&store, vieneu, &released);
                     match opened {
-                        Ok(engine) => model = Some(engine),
+                        Ok(engine) => {
+                            model = Some(engine);
+                            loaded_vieneu = vieneu;
+                        }
                         Err(error) => {
                             if !cancelled() {
                                 (job.respond)(Err(error));
@@ -193,7 +212,7 @@ pub fn start(store: Arc<VoicePacks>) -> Option<Worker> {
                     }
                 }
                 let began = Instant::now();
-                let mut result = model.as_mut().expect("opened ZeroTTS model").generate(
+                let mut result = model.as_mut().expect("opened speech model").generate(
                     &job.text,
                     job.voice.key(),
                     &job.cancelled,

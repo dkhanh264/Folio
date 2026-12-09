@@ -63,5 +63,5 @@ if (Test-Path -LiteralPath $testData -PathType Container) {
     }
     Remove-Item -LiteralPath $resolved -Recurse -Force
 }
-& (Join-Path $runtime 'python.exe') -B -c 'import ctypes, pathlib, sys; ctypes.WinDLL(str(pathlib.Path(sys.executable).parent / "packages/onnxruntime/capi/onnxruntime.dll")); from zerotts import ZeroTTS; from onnxruntime.quantization import quantize_dynamic; import sherpa_onnx; print("ZeroTTS and Vietnamese recognition runtime ready")'
+& (Join-Path $runtime 'python.exe') -B -c 'import ctypes, pathlib, sys; ctypes.WinDLL(str(pathlib.Path(sys.executable).parent / "packages/onnxruntime/capi/onnxruntime.dll")); from zerotts import ZeroTTS; from vieneu.v3turbo import V3TurboVieNeuTTS; from vieneu.v3nano import V3NanoVieNeuTTS; from onnxruntime.quantization import quantize_dynamic; import sherpa_onnx; print("ZeroTTS and Vietnamese recognition runtime ready")'
 if ($LASTEXITCODE -ne 0) { throw 'ZeroTTS runtime import failed' }

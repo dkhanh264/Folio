@@ -1,4 +1,4 @@
-"""Private stdin/stdout adapter for Folio's embedded ZeroTTS runtime."""
+"""Private stdin/stdout adapter for Folio's embedded speech runtime."""
 
 import io
 import json
@@ -229,7 +229,17 @@ def render(model, voice, text, cancelled, aligner=None, source=""):
         cues = word_cues(source, alignment)
     if cancelled.is_set():
         raise InterruptedError("ZeroTTS request cancelled")
-    last = np.flatnonzero(np.abs(samples) >= 0.002)[-1]
+    audio = encode_wave(samples, rate)
+    return (audio, cues) if aligner is not None else audio
+
+
+def encode_wave(samples, rate):
+    import numpy as np
+
+    audible = np.flatnonzero(np.abs(samples) >= 0.002)
+    if not audible.size:
+        raise ValueError("Speech model produced no audible samples")
+    last = audible[-1]
     padding = max(0, rate * SENTENCE_PAUSE_MS // 1000 - (samples.size - last - 1))
     pcm = np.rint(np.clip(samples, -1, 1) * 32767).astype("<i2")
     result = io.BytesIO()
@@ -237,7 +247,7 @@ def render(model, voice, text, cancelled, aligner=None, source=""):
         writer.setparams((1, 2, rate, 0, "NONE", "not compressed"))
         writer.writeframesraw(pcm.tobytes())
         writer.writeframesraw(bytes(padding * 2))
-    return (result.getvalue(), cues) if aligner is not None else result.getvalue()
+    return result.getvalue()
 
 
 def load_model(model_dir):
@@ -293,6 +303,42 @@ def load_model(model_dir):
     return model
 
 
+def load_vieneu(mode, model_dir):
+    # Turbo resolves its codec in this pack's private, verified Hub snapshot.
+    os.environ["HF_HUB_CACHE"] = str(model_dir / "hub")
+    from vieneu import Vieneu
+
+    folder = model_dir / "onnx_update" if mode == "v3turbo" else model_dir
+    return Vieneu(mode=mode, backend="onnx", device="cpu", onnx_dir=str(folder),
+                  backbone_repo=str(model_dir))
+
+
+def render_vieneu(model, request, cancelled, aligner):
+    import numpy as np
+    from vi_alignment import word_cues
+
+    text = request["sentence"]
+    rate = model.sample_rate
+    chunks = []
+    size = 0
+    for chunk in model.infer_stream(text, voice=request["voice"]):
+        if cancelled.is_set():
+            raise InterruptedError("Speech request cancelled")
+        samples = np.asarray(chunk, dtype=np.float32).reshape(-1)
+        size += samples.size
+        if (size + rate * SENTENCE_PAUSE_MS // 1000) * 2 + 44 > MAX_WAVE_BYTES:
+            raise ValueError("VieNeu sentence exceeds the audio limit")
+        if not np.isfinite(samples).all():
+            raise ValueError("VieNeu produced invalid samples")
+        chunks.append(samples)
+    if not chunks or cancelled.is_set():
+        raise ValueError("VieNeu did not finish the sentence")
+    samples = np.concatenate(chunks)
+    audio = encode_wave(samples, rate)
+    words = word_cues(request["source"], aligner.analyze(text, samples, rate))
+    return audio, words
+
+
 def prefer_playback_qos():
     if sys.platform != "win32":
         return
@@ -312,7 +358,7 @@ def prefer_playback_qos():
                             ctypes.byref(state), ctypes.sizeof(state))
 
 
-def serve(model_dir, imported_voices, wait_for_verification=False):
+def serve(model_dir, imported_voices, wait_for_verification=False, mode="serve"):
     output = sys.stdout.buffer
     sys.stdout = sys.stderr
     os.environ["HF_HUB_OFFLINE"] = "1"
@@ -336,9 +382,9 @@ def serve(model_dir, imported_voices, wait_for_verification=False):
             # the installed ZeroTTS assets.
             if wait_for_verification and sys.stdin.buffer.readline(8) != b"load\n":
                 return
-            model = load_model(model_dir)
+            model = load_model(model_dir) if mode == "serve" else load_vieneu(mode, model_dir)
             aligner = alignment.result()
-        presets = {name: None for name in model.list_voices()}
+        presets = {name: None for name in model.list_voices()} if mode == "serve" else {}
     except Exception as error:
         reply("error", detail=str(error))
         return
@@ -357,6 +403,10 @@ def serve(model_dir, imported_voices, wait_for_verification=False):
     reply("ready")
     while (request := requests.get()) is not None:
         try:
+            if mode != "serve":
+                audio, words = render_vieneu(model, request, cancelled, aligner)
+                reply("wave", audio, words=words)
+                continue
             name = request["voice"]
             if name in presets:
                 if presets[name] is None:
@@ -383,9 +433,9 @@ if __name__ == "__main__":
         from voice_import import run_import
 
         run_import(Path(folder), *(Path(argument) for argument in arguments))
-    elif mode == "serve":
+    elif mode in ("serve", "v3turbo", "v3nano"):
         try:
-            serve(Path(folder), Path(arguments[0]), "--verify-pack" in arguments[1:])
+            serve(Path(folder), Path(arguments[0]), "--verify-pack" in arguments[1:], mode)
         except OSError as error:
             # The parent can close the stdout pipe during a cancelled utterance.
             if error.errno not in (22, 32):

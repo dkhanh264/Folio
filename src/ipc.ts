@@ -16,6 +16,7 @@ import type {
   SpeechEvent,
   SpeechOptions,
   SpeechVoice,
+  VieNeuModel,
   VoiceLibrary,
 } from './ipc.generated'
 
@@ -57,9 +58,14 @@ export const annotationApi = {
     invoke<void>('delete_annotation', { id, annotationId }),
 }
 
+export type VoicePack = 'zeroTts' | VieNeuModel
+
 export const speechApi = {
   voices: () => invoke<VoiceLibrary>('speech_voices'),
-  downloadVoice: () => invoke<VoiceLibrary>('speech_download_zero_tts'),
+  downloadVoice: (pack: VoicePack) =>
+    pack === 'zeroTts'
+      ? invoke<VoiceLibrary>('speech_download_zero_tts')
+      : invoke<VoiceLibrary>('speech_download_vieneu', { model: pack }),
   importVoice: (title: string) =>
     invoke<SpeechVoice | null>('speech_import_voice', { title }),
   prepare: (session: string, batch: SpeechBatch, options: SpeechOptions) =>

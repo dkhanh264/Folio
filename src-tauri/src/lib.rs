@@ -328,6 +328,7 @@ pub fn run() {
             delete_annotation,
             speech::speech_voices,
             speech::speech_download_zero_tts,
+            speech::speech_download_vieneu,
             speech::speech_import_voice,
             speech::speech_prepare,
             speech::speech_start,

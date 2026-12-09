@@ -48,15 +48,18 @@ pub struct Synthesizer(Renderer);
 
 impl Synthesizer {
     pub fn open(
-        runtime: &Runtime,
-        root: &Path,
-        imported: &Path,
+        store: &super::packs::VoicePacks,
+        _: Option<crate::model::VieNeuModel>,
         release: &AtomicBool,
     ) -> Result<Self, String> {
-        verify_zero_tts(root)?;
-        Renderer::open(root, imported, &runtime.alignment, &|| {
-            release.load(Ordering::Relaxed)
-        })
+        let root = store.zero_tts();
+        verify_zero_tts(&root)?;
+        Renderer::open(
+            &root,
+            &store.imported_root(),
+            &store.runtime().alignment,
+            &|| release.load(Ordering::Relaxed),
+        )
         .map(Self)
         .map_err(|error| error.to_string())
     }
