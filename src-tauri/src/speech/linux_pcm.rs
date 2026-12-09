@@ -10,9 +10,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-// The ZeroTTS worker produces mono, 48 kHz, signed 16-bit samples.
-const SAMPLE_RATE: u32 = 48_000;
-const BYTES_PER_SECOND: u64 = SAMPLE_RATE as u64 * 2;
 const SDL_INIT_AUDIO: u32 = 0x10;
 const AUDIO_S16LSB: u16 = 0x8010;
 const SDL_AUDIO_PLAYING: c_int = 1;
@@ -69,8 +66,8 @@ impl Drop for Tempo {
     }
 }
 
-fn change_tempo(pcm: &[u8], rate: f64) -> Result<Vec<u8>, String> {
-    let stream = NonNull::new(unsafe { sonicCreateStream(SAMPLE_RATE as c_int, 1) })
+fn change_tempo(pcm: &[u8], rate: f64, sample_rate: u32) -> Result<Vec<u8>, String> {
+    let stream = NonNull::new(unsafe { sonicCreateStream(sample_rate as c_int, 1) })
         .map(Tempo)
         .ok_or("Cannot allocate the playback tempo buffer")?;
     let handle = stream.0.as_ptr();
@@ -119,6 +116,7 @@ struct Track {
 pub struct PcmPlayer {
     pub serial: u64,
     device: u32,
+    sample_rate: u32,
     tracks: VecDeque<Track>,
     capacity: usize,
     started: bool,
@@ -134,13 +132,14 @@ impl PcmPlayer {
     pub fn new(
         serial: u64,
         capacity: usize,
+        sample_rate: u32,
         _signal: impl Fn(Signal) + Send + Sync + 'static,
     ) -> Result<Self, String> {
         if unsafe { SDL_InitSubSystem(SDL_INIT_AUDIO) } != 0 {
             return Err(device_error());
         }
         let spec = AudioSpec {
-            freq: SAMPLE_RATE as c_int,
+            freq: sample_rate as c_int,
             format: AUDIO_S16LSB,
             channels: 1,
             silence: 0,
@@ -159,6 +158,7 @@ impl PcmPlayer {
         Ok(Self {
             serial,
             device,
+            sample_rate,
             tracks: VecDeque::new(),
             capacity,
             started: false,
@@ -177,13 +177,13 @@ impl PcmPlayer {
     }
 
     fn buffered_seconds(&self) -> f64 {
-        (self.submitted - self.playhead) as f64 / BYTES_PER_SECOND as f64
+        (self.submitted - self.playhead) as f64 / f64::from(self.sample_rate * 2)
     }
 
     pub fn has_lookahead(&self, next_render: f64, elapsed: f64) -> bool {
         let opener = self.tracks.front().map(|track| {
             (
-                (track.end - track.start) as f64 / BYTES_PER_SECOND as f64,
+                (track.end - track.start) as f64 / f64::from(self.sample_rate * 2),
                 track.audio.render_time.as_secs_f64(),
             )
         });
@@ -199,26 +199,26 @@ impl PcmPlayer {
 
     pub fn push(&mut self, sentence: SpokenSentence, audio: Audio) -> Result<(), String> {
         let Some((header, pcm)) = audio.wave.split_at_checked(44) else {
-            return Err("ZeroTTS PCM header is missing".into());
+            return Err("Speech PCM header is missing".into());
         };
         if header[20..24] != [1, 0, 1, 0]
-            || header[24..28] != SAMPLE_RATE.to_le_bytes()
+            || header[24..28] != self.sample_rate.to_le_bytes()
             || header[34..36] != [16, 0]
             || &header[36..40] != b"data"
             || pcm.is_empty()
             || !pcm.len().is_multiple_of(2)
         {
-            return Err("Unexpected ZeroTTS PCM format".into());
+            return Err("Unexpected Speech PCM format".into());
         }
         let adjusted;
         let output = if self.rate == 1.0 {
             pcm
         } else {
-            adjusted = change_tempo(pcm, self.rate)?;
+            adjusted = change_tempo(pcm, self.rate, self.sample_rate)?;
             &adjusted
         };
         if output.is_empty() {
-            return Err("ZeroTTS PCM contains no audio".into());
+            return Err("Speech PCM contains no audio".into());
         }
         if unsafe { SDL_QueueAudio(self.device, output.as_ptr().cast(), output.len() as u32) } != 0
         {
@@ -283,7 +283,7 @@ impl PcmPlayer {
         if queued == 0 {
             let empty_since = self.empty_since.get_or_insert_with(Instant::now);
             let drain = Duration::from_secs_f64(
-                2.0 * f64::from(FRAMES_PER_BUFFER) / f64::from(SAMPLE_RATE),
+                2.0 * f64::from(FRAMES_PER_BUFFER) / f64::from(self.sample_rate),
             );
             if empty_since.elapsed() >= drain {
                 return Some(Signal::Ended);
@@ -324,7 +324,7 @@ impl PcmPlayer {
         let played = self.playhead - track.start;
         let source_bytes =
             played as f64 * track.original_bytes as f64 / (track.end - track.start) as f64;
-        let millis = source_bytes * 1000.0 / BYTES_PER_SECOND as f64;
+        let millis = source_bytes * 1000.0 / f64::from(self.sample_rate * 2);
         let Some(index) = track
             .audio
             .words
@@ -365,12 +365,18 @@ mod tests {
     #[test]
     #[ignore = "run with SDL_AUDIODRIVER=dummy or an audio device"]
     fn queued_audio_keeps_sentence_and_word_order() {
-        let mut player = PcmPlayer::new(1, 4, |_| {}).unwrap();
+        for sample_rate in [24_000, 48_000] {
+            check_clock(sample_rate);
+        }
+    }
+
+    fn check_clock(sample_rate: u32) {
+        let mut player = PcmPlayer::new(1, 4, sample_rate, |_| {}).unwrap();
         player.set_rate(1.25);
-        let samples: Vec<_> = (0..SAMPLE_RATE / 2)
+        let samples: Vec<_> = (0..sample_rate / 2)
             .map(|frame| (frame as f32 * 0.047).sin() * 0.2)
             .collect();
-        let wav = pcm_wave(&samples, SAMPLE_RATE).unwrap();
+        let wav = pcm_wave(&samples, sample_rate).unwrap();
         for index in 0..3 {
             let sentence = SpokenSentence {
                 id: index.to_string(),

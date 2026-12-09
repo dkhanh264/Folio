@@ -48,7 +48,9 @@ export type Annotation = { id: string, createdAt: number, kind: AnnotationKind, 
 
 export type SpeechVoice = { id: string, name: string, language: string, };
 
-export type VoiceLibrary = { voices: Array<SpeechVoice>, zeroTtsDownloadable: boolean, };
+export type VieNeuModel = "turbo" | "nano";
+
+export type VoiceLibrary = { voices: Array<SpeechVoice>, zeroTtsDownloadable: boolean, vieNeuDownloadable: Array<VieNeuModel>, };
 
 export type SpokenSentence = { id: string, text: string, };
 

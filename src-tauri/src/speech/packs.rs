@@ -4,6 +4,8 @@ use super::{
     neural::{ZERO_TTS, file_hash},
     zero_tts,
 };
+#[cfg(any(windows, target_os = "linux"))]
+use crate::model::VieNeuModel;
 use crate::model::{ErrorCode, LibraryError, LibraryResult, SpeechVoice};
 use serde::{Deserialize, Serialize};
 #[cfg(windows)]
@@ -157,22 +159,7 @@ impl VoicePacks {
         let stage = self.staging()?;
         let folder = stage.path().join("zero-tts");
         let mut manifest = zero_manifest();
-        for file in &manifest.files {
-            let path = folder.join(&file.path);
-            fs::create_dir_all(path.parent().expect("model file parent"))
-                .map_err(download_error)?;
-            let url = format!(
-                "https://huggingface.co/zeroweight-ai/ZeroTTS/resolve/{}/{}",
-                manifest.revision, file.path
-            );
-            download_to(&url, &path, &file.bytes.to_string())?;
-            if !matches_hash(&path, &file.sha256).map_err(download_error)? {
-                return Err(download_error(format!(
-                    "ZeroTTS checksum mismatch: {}",
-                    file.path
-                )));
-            }
-        }
+        download_manifest("zeroweight-ai/ZeroTTS", &manifest, &folder)?;
         self.runtime.quantize(&folder).map_err(download_error)?;
         for file in &mut manifest.files {
             if ZERO_QUANTIZED.contains(&file.path.as_str()) {
@@ -202,6 +189,32 @@ impl VoicePacks {
     }
 
     #[cfg(any(windows, target_os = "linux"))]
+    pub fn vieneu(&self, model: VieNeuModel) -> PathBuf {
+        self.root.join(format!("vieneu-{}", model.mode()))
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    pub fn install_vieneu(&self, model: VieNeuModel) -> LibraryResult<()> {
+        let _install = self.install.lock().map_err(download_error)?;
+        let target = self.vieneu(model);
+        if verify_vieneu(model, &target).is_ok() {
+            return Ok(());
+        }
+        let stage = self.staging()?;
+        let folder = stage.path().join("model");
+        for repo in vieneu_repos(model) {
+            let destination = repo.directory(&folder);
+            download_manifest(&repo.repo, &repo.manifest, &destination)?;
+            if let Some(cache) = repo.cache(&folder) {
+                let refs = cache.join("refs");
+                fs::create_dir_all(&refs).map_err(download_error)?;
+                fs::write(refs.join("main"), &repo.manifest.revision).map_err(download_error)?;
+            }
+        }
+        publish_pack(stage, &folder, &target)
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
     fn staging(&self) -> LibraryResult<tempfile::TempDir> {
         fs::create_dir_all(&self.root).map_err(download_error)?;
         tempfile::Builder::new()
@@ -209,6 +222,93 @@ impl VoicePacks {
             .tempdir_in(&self.root)
             .map_err(download_error)
     }
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+#[derive(Deserialize)]
+struct VieNeuRepo {
+    repo: String,
+    #[serde(flatten)]
+    manifest: ModelManifest,
+    #[serde(default)]
+    hub_cache: bool,
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+impl VieNeuRepo {
+    // The SDK accepts a local model directory and resolves the Turbo codec
+    // through huggingface_hub's offline snapshots.
+    fn cache(&self, root: &Path) -> Option<PathBuf> {
+        self.hub_cache.then(|| {
+            root.join("hub")
+                .join(format!("models--{}", self.repo.replace('/', "--")))
+        })
+    }
+
+    fn directory(&self, root: &Path) -> PathBuf {
+        self.cache(root).map_or_else(
+            || root.to_path_buf(),
+            |cache| cache.join("snapshots").join(&self.manifest.revision),
+        )
+    }
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn vieneu_repos(model: VieNeuModel) -> impl Iterator<Item = VieNeuRepo> {
+    let sources: &[&str] = match model {
+        VieNeuModel::Turbo => &[
+            include_str!("../../vieneu/turbo.json"),
+            include_str!("../../vieneu/codec.json"),
+        ],
+        VieNeuModel::Nano => &[include_str!("../../vieneu/nano.json")],
+    };
+    sources
+        .iter()
+        .map(|source| serde_json::from_str(source).expect("embedded VieNeu manifest"))
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+pub fn verify_vieneu(model: VieNeuModel, root: &Path) -> Result<(), String> {
+    for repo in vieneu_repos(model) {
+        if let Some(cache) = repo.cache(root)
+            && fs::read_to_string(cache.join("refs/main")).ok().as_ref()
+                != Some(&repo.manifest.revision)
+        {
+            return Err("VieNeu codec revision mismatch".into());
+        }
+        let directory = repo.directory(root);
+        for file in &repo.manifest.files {
+            let path = directory.join(&file.path);
+            if fs::metadata(&path).map_err(|e| e.to_string())?.len() != file.bytes
+                || !matches_hash(&path, &file.sha256).map_err(|e| e.to_string())?
+            {
+                return Err(format!("Invalid VieNeu asset {}", file.path));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn download_manifest(repo: &str, manifest: &ModelManifest, folder: &Path) -> LibraryResult<()> {
+    for file in &manifest.files {
+        let path = folder.join(&file.path);
+        fs::create_dir_all(path.parent().expect("model file parent")).map_err(download_error)?;
+        let url = format!(
+            "https://huggingface.co/{repo}/resolve/{}/{}",
+            manifest.revision, file.path
+        );
+        download_to(&url, &path, &file.bytes.to_string())?;
+        if fs::metadata(&path).map_err(download_error)?.len() != file.bytes
+            || !matches_hash(&path, &file.sha256).map_err(download_error)?
+        {
+            return Err(download_error(format!(
+                "Checksum mismatch in {repo}: {}",
+                file.path
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn import_error(detail: impl ToString) -> LibraryError {

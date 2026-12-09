@@ -1,5 +1,16 @@
 # Giọng đọc trong Folio
 
+## VieNeu-TTS trên Windows và NixOS
+
+Mở sách và chọn **Giọng đọc → Tải VieNeu-TTS v3 Turbo** hoặc **Tải VieNeu-TTS v3 Nano**. Chọn giọng mang tên gói vừa tải rồi bấm **Nghe thử giọng** hoặc **Đọc to**. Folio nhớ giọng cho lần mở sách tiếp theo. Bạn có thể cài riêng từng gói hoặc dùng cả hai cùng ZeroTTS.
+
+| Gói                             | Giọng có sẵn                | Tần số âm thanh | Dung lượng tải |
+| ------------------------------- | --------------------------- | --------------- | -------------- |
+| VieNeu-TTS v3 Turbo             | 25, gồm Hải Đăng và Mai Anh | 48 kHz          | 566 MB         |
+| VieNeu-TTS v3 Nano (thử nghiệm) | 11, gồm Minh Quân và Ái Hân | 24 kHz          | 282 MB         |
+
+Turbo phù hợp cho văn bản tiếng Việt xen tiếng Anh. Nano nhẹ hơn cho máy có CPU chậm. Cả hai dùng SDK VieNeu 3.8.7 và chạy ngoại tuyến sau khi tải, kể cả khi nghe thử và tô từ trong sách. Mục **Nhập giọng** dùng cho ZIP của ZeroTTS. Bản iPhone hiện dùng ZeroTTS. [VieNeu-TTS Turbo](https://huggingface.co/pnnbao-ump/VieNeu-TTS-v3-Turbo) · [VieNeu-TTS Nano](https://huggingface.co/pnnbao-ump/VieNeu-TTS-v3-Nano)
+
 ## Windows
 
 Từ 0.9.0, chọn **Giọng đọc → Tải ZeroTTS INT8**. Folio tải khoảng 904 MB trọng số chính thức và chuyển ba đồ thị ONNX sang INT8 ngay trên máy. Gói sau khi chuẩn bị khoảng 355 MB. Chọn **ZeroTTS – Mai Chi** hoặc một trong bảy giọng còn lại rồi bấm **Nghe thử giọng** hay **Đọc to**. Folio chuẩn hóa số, ngày và giờ. Từ 0.9.2, Folio tạo đủ âm thanh của từng câu và tính lượng đệm theo thời lượng phát. Sau khi tải, việc đọc chạy ngoại tuyến bằng CPU. [Mô hình và cách tạo bản INT8](https://github.com/zeroweight-ai/ZeroTTS#quantization)

@@ -321,12 +321,21 @@ pub struct SpeechVoice {
     pub language: String,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+pub enum VieNeuModel {
+    Turbo,
+    Nano,
+}
+
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct VoiceLibrary {
     pub voices: Vec<SpeechVoice>,
     pub zero_tts_downloadable: bool,
+    pub vie_neu_downloadable: Vec<VieNeuModel>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -407,6 +416,7 @@ fn ipc_bindings_match_rust() {
         AnnotationDraft::decl(&config),
         Annotation::decl(&config),
         SpeechVoice::decl(&config),
+        VieNeuModel::decl(&config),
         VoiceLibrary::decl(&config),
         SpokenSentence::decl(&config),
         SpeechBatch::decl(&config),

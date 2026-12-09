@@ -21,7 +21,7 @@ import {
   SlidersIcon,
   TypeIcon,
 } from '../components/Icons'
-import { errorKey, readerApi, speechApi } from '../ipc'
+import { errorKey, readerApi, speechApi, type VoicePack } from '../ipc'
 import type {
   ReaderSettings,
   ReadingPosition,
@@ -117,8 +117,9 @@ export function Reader({
   const [voiceLibrary, setVoiceLibrary] = useState<VoiceLibrary>({
     voices: [],
     zeroTtsDownloadable: false,
+    vieNeuDownloadable: [],
   })
-  const [downloadBusy, setDownloadBusy] = useState(false)
+  const [downloadBusy, setDownloadBusy] = useState<VoicePack | null>(null)
   const [downloadError, setDownloadError] = useState<string | null>(null)
   const [speechOptions, setSpeechOptions] = useState(defaultNarrationOptions)
   const ready = reader !== null
@@ -169,6 +170,17 @@ export function Reader({
     ])
   }, [flushAnnotations, positionWriter, settingsWriter])
 
+  const updateVoiceLibrary = useCallback((library: VoiceLibrary) => {
+    setVoiceLibrary(library)
+    const first = library.voices[0]
+    if (first)
+      setSpeechOptions((previous) =>
+        library.voices.some((voice) => voice.id === previous.voiceId)
+          ? previous
+          : { ...previous, voiceId: first.id },
+      )
+  }, [])
+
   useEffect(() => {
     if (!reader) return
     let active = true
@@ -186,7 +198,7 @@ export function Reader({
     void speechApi
       .voices()
       .then((result) => {
-        if (active) setVoiceLibrary(result)
+        if (active) updateVoiceLibrary(result)
       })
       .catch(() => undefined)
     return () => {
@@ -194,7 +206,11 @@ export function Reader({
       engine.dispose()
       narrator.current = null
     }
-  }, [positionWriter, reader])
+  }, [positionWriter, reader, updateVoiceLibrary])
+
+  useEffect(() => {
+    narrator.current?.setOptions(speechOptions)
+  }, [reader, speechOptions])
 
   useEffect(() => {
     if (reader && voiceLibrary.voices.length)
@@ -673,22 +689,19 @@ export function Reader({
                         : { ...library, voices: [...library.voices, voice] },
                     )
                   }
-                  download={() => {
-                    setDownloadBusy(true)
+                  download={(pack) => {
+                    setDownloadBusy(pack)
                     setDownloadError(null)
                     void speechApi
-                      .downloadVoice()
-                      .then(setVoiceLibrary)
+                      .downloadVoice(pack)
+                      .then(updateVoiceLibrary)
                       .catch((error: unknown) =>
                         setDownloadError(errorKey(error)),
                       )
-                      .finally(() => setDownloadBusy(false))
+                      .finally(() => setDownloadBusy(null))
                   }}
                   options={speechOptions}
-                  change={(options) => {
-                    setSpeechOptions(options)
-                    narrator.current?.setOptions(options)
-                  }}
+                  change={setSpeechOptions}
                   narrator={narrator.current}
                   active={speech.sentence !== null}
                 />

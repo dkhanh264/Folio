@@ -24,6 +24,10 @@ export const speechStrings = {
     zeroTtsDetails:
       'ZeroTTS INT8 · 8 Vietnamese voices · 904 MB download · 355 MB installed',
     zeroTtsInstalled: 'ZeroTTS INT8 is ready for offline reading',
+    turboDetails: 'VieNeu-TTS v3 Turbo · 25 voices · 48 kHz · 566 MB',
+    nanoDetails: 'VieNeu-TTS v3 Nano (preview) · 11 voices · 24 kHz · 282 MB',
+    downloadPack: 'Download {{name}}',
+    downloadingPack: 'Downloading {{name}}…',
     rate: 'Reading speed',
     sleep: 'Sleep timer',
     noTimer: 'Off',
@@ -58,6 +62,10 @@ export const speechStrings = {
     zeroTtsDetails:
       'ZeroTTS INT8 · 8 giọng tiếng Việt · tải 904 MB · sau khi cài khoảng 355 MB',
     zeroTtsInstalled: 'ZeroTTS INT8 đã sẵn sàng để đọc ngoại tuyến',
+    turboDetails: 'VieNeu-TTS v3 Turbo · 25 giọng · 48 kHz · 566 MB',
+    nanoDetails: 'VieNeu-TTS v3 Nano (thử nghiệm) · 11 giọng · 24 kHz · 282 MB',
+    downloadPack: 'Tải {{name}}',
+    downloadingPack: 'Đang tải {{name}}…',
     rate: 'Tốc độ đọc',
     sleep: 'Hẹn giờ dừng',
     noTimer: 'Tắt',

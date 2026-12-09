@@ -25,6 +25,7 @@
     "allow-delete-annotation",
     "allow-speech-voices",
     "allow-speech-download-zero-tts",
+    "allow-speech-download-vieneu",
     "allow-speech-import-voice",
     "allow-speech-prepare",
     "allow-speech-start",

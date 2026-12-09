@@ -8,7 +8,7 @@ import {
   SlidersIcon,
   StopIcon,
 } from '../components/Icons'
-import { errorKey, speechApi } from '../ipc'
+import { errorKey, speechApi, type VoicePack } from '../ipc'
 import type { SpeechVoice, VoiceLibrary } from '../ipc.generated'
 import type { NarrationOptions, NarrationState, Narrator } from './narration'
 
@@ -116,8 +116,8 @@ export function NarrationSettings({
   active,
 }: {
   library: VoiceLibrary
-  download: () => void
-  downloadBusy: boolean
+  download: (pack: VoicePack) => void
+  downloadBusy: VoicePack | null
   downloadError: string | null
   onVoiceImported: (voice: SpeechVoice) => void
   options: NarrationOptions
@@ -126,7 +126,10 @@ export function NarrationSettings({
   active: boolean
 }) {
   const { t } = useTranslation()
-  const { voices, zeroTtsDownloadable } = library
+  const { voices, zeroTtsDownloadable, vieNeuDownloadable } = library
+  const zeroInstalled = voices.some((voice) =>
+    voice.id.startsWith('zerotts:int8:'),
+  )
   const chosen =
     voices.find((voice) => voice.id === options.voiceId) ?? voices[0]
   const [importState, setImportState] = useState<
@@ -179,18 +182,20 @@ export function NarrationSettings({
             >
               {t('speech.preview')}
             </button>
-            <button
-              className="button"
-              type="button"
-              disabled={importState?.status === 'busy'}
-              onClick={() => void importVoice()}
-            >
-              {t(
-                importState?.status === 'busy'
-                  ? 'speech.importingVoice'
-                  : 'speech.importVoice',
-              )}
-            </button>
+            {zeroInstalled && (
+              <button
+                className="button"
+                type="button"
+                disabled={importState?.status === 'busy'}
+                onClick={() => void importVoice()}
+              >
+                {t(
+                  importState?.status === 'busy'
+                    ? 'speech.importingVoice'
+                    : 'speech.importVoice',
+                )}
+              </button>
+            )}
           </div>
           {importState?.status === 'imported' && (
             <p role="status">
@@ -202,30 +207,67 @@ export function NarrationSettings({
           )}
         </div>
       )}
-      {(zeroTtsDownloadable || chosen) && (
-        <section className="reader-voice-pack" aria-busy={downloadBusy}>
+      {(zeroTtsDownloadable || zeroInstalled) && (
+        <section
+          className="reader-voice-pack"
+          aria-busy={downloadBusy === 'zeroTts'}
+        >
           <p>
-            {t(chosen ? 'speech.zeroTtsInstalled' : 'speech.zeroTtsDetails')}
+            {t(
+              zeroInstalled
+                ? 'speech.zeroTtsInstalled'
+                : 'speech.zeroTtsDetails',
+            )}
           </p>
           {zeroTtsDownloadable && (
-            <>
-              <button
-                className="button"
-                type="button"
-                disabled={downloadBusy}
-                onClick={download}
-              >
-                {t(
-                  downloadBusy
-                    ? 'speech.downloadingZeroTts'
-                    : 'speech.downloadZeroTts',
-                )}
-              </button>
-              {downloadError && <p role="alert">{t(downloadError)}</p>}
-            </>
+            <button
+              className="button"
+              type="button"
+              disabled={downloadBusy !== null}
+              onClick={() => download('zeroTts')}
+            >
+              {t(
+                downloadBusy === 'zeroTts'
+                  ? 'speech.downloadingZeroTts'
+                  : 'speech.downloadZeroTts',
+              )}
+            </button>
           )}
         </section>
       )}
+      {vieNeuDownloadable.map((model) => {
+        const name =
+          model === 'turbo' ? 'VieNeu-TTS v3 Turbo' : 'VieNeu-TTS v3 Nano'
+        return (
+          <section
+            key={model}
+            className="reader-voice-pack"
+            aria-busy={downloadBusy === model}
+          >
+            <p>
+              {t(
+                model === 'turbo'
+                  ? 'speech.turboDetails'
+                  : 'speech.nanoDetails',
+              )}
+            </p>
+            <button
+              className="button"
+              type="button"
+              disabled={downloadBusy !== null}
+              onClick={() => download(model)}
+            >
+              {t(
+                downloadBusy === model
+                  ? 'speech.downloadingPack'
+                  : 'speech.downloadPack',
+                { name },
+              )}
+            </button>
+          </section>
+        )
+      })}
+      {downloadError && <p role="alert">{t(downloadError)}</p>}
       <label className="option-group">
         <span className="option-label">{t('speech.rate')}</span>
         <select

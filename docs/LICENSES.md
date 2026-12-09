@@ -9,3 +9,7 @@ ZeroTTS và các giọng dựng sẵn của ZeroWeight AI dùng giấy phép MIT
 Bản iOS chuyển model sang INT8 khi build. App mang theo thông báo giấy phép của ZeroTTS, MOSS, và bộ căn từ Sherpa-ONNX dùng Apache 2.0. [Sherpa-ONNX](https://github.com/k2-fsa/sherpa-onnx) · [Bộ căn thời gian tiếng Việt](../src-tauri/zero-tts/vi-align-NOTICE.txt)
 
 Folio dùng bộ nhận dạng tiếng Việt Zipformer của sherpa-onnx để đối chiếu từ trong âm thanh và văn bản. Mô hình nhận dạng và sherpa-onnx dùng giấy phép Apache-2.0. [Thông báo giấy phép nhận dạng tiếng Việt](../src-tauri/zero-tts/vi-align-NOTICE.txt)
+
+## VieNeu-TTS trên Windows và NixOS
+
+SDK VieNeu 3.8.7 và mô hình v3 Turbo, v3 Nano của Phạm Nguyễn Ngọc Bảo dùng Apache-2.0. Folio lấy giọng dựng sẵn từ SDK, tải trọng số theo revision đã ghim và lưu LICENSE, NOTICE cùng gói. Turbo dùng bộ giải mã MOSS Audio Tokenizer Nano của OpenMOSS. [SDK VieNeu](https://pypi.org/project/vieneu/3.8.7/) · [Mô hình Turbo](https://huggingface.co/pnnbao-ump/VieNeu-TTS-v3-Turbo) · [Mô hình Nano](https://huggingface.co/pnnbao-ump/VieNeu-TTS-v3-Nano) · [MOSS ONNX](https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano-ONNX)
