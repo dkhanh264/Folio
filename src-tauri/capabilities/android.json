@@ -1,0 +1,10 @@
+{
+  "identifier": "android-navigation",
+  "description": "Handle Android Back while the reader or a secondary view is open",
+  "platforms": ["android"],
+  "windows": ["main"],
+  "permissions": [
+    "core:app:allow-register-listener",
+    "core:app:allow-remove-listener"
+  ]
+}

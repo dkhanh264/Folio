@@ -1,6 +1,6 @@
 # Folio
 
-Folio là ứng dụng đọc EPUB cho Windows, NixOS và iPhone. Bản Windows và NixOS hỗ trợ đọc to ngoại tuyến bằng ZeroTTS INT8, VieNeu-TTS v3 Turbo và VieNeu-TTS v3 Nano.
+Folio là ứng dụng đọc EPUB cho Windows, NixOS, iPhone và [Android](docs/ANDROID.md). Windows, NixOS và Android hỗ trợ đọc to ngoại tuyến bằng ZeroTTS INT8, VieNeu-TTS v3 Turbo và VieNeu-TTS v3 Nano. Android cũng dùng được giọng ngoại tuyến của thiết bị.
 
 ## Dùng thư viện
 
@@ -57,6 +57,6 @@ node scripts/fetch-fixtures.mjs
 cargo test --locked --manifest-path src-tauri/Cargo.toml import_twenty_public_epubs -- --ignored
 ```
 
-Workflow [Folio CI](.github/workflows/ci.yml) định nghĩa ba artifact là bộ cài NSIS có WebView2 offline, gói Nix và IPA iOS. Trên NixOS, `nix run` dùng gói trực tiếp từ mã nguồn. Nếu dùng artifact CI, hệ thống Nix tương thích có thể nhập closure bằng `zstd -dc Folio-linux-x86_64.nar.zst | nix-store --import` với tài khoản được trust trong Nix, rồi chạy `$(cat store-path.txt)/bin/folio`.
+Workflow [Folio CI](.github/workflows/ci.yml) tạo bộ cài NSIS có WebView2 offline, gói Nix, IPA iOS và APK thử nghiệm cho Android ARM64. Trên NixOS, `nix run` dùng gói trực tiếp từ mã nguồn. Nếu dùng artifact CI, hệ thống Nix tương thích có thể nhập closure bằng `zstd -dc Folio-linux-x86_64.nar.zst | nix-store --import` với tài khoản được trust trong Nix, rồi chạy `$(cat store-path.txt)/bin/folio`.
 
 Xem cách cài IPA trong [IOS.md](docs/IOS.md), tình trạng xác minh trong [QA.md](docs/QA.md) và mốc phát triển trong [PLAN.md](docs/PLAN.md).

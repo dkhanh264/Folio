@@ -39,6 +39,10 @@ export interface DrawAnnotationEvent {
 interface Renderer extends HTMLElement {
   setStyles?(styles: string): void
   getContents(): { doc: Document; index: number }[]
+  goTo?(target: {
+    index: number
+    anchor?: ((doc: Document) => Range | Element | number | null) | number
+  }): Promise<void>
   page?: number
   pages?: number
   atEnd?: boolean

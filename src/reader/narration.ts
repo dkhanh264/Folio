@@ -5,6 +5,7 @@ import type {
   View,
 } from '../../vendor/foliate-js/view.js'
 import { errorKey, speechApi } from '../ipc'
+import { isAndroid } from '../useAndroidBack'
 import type {
   SpeechBatch,
   SpeechEvent,
@@ -33,7 +34,7 @@ export function defaultNarrationOptions(): NarrationOptions {
     const storedVoice = localStorage.getItem(voicePreference)
     if (
       storedVoice &&
-      /^(zerotts:int8:|vieneu:v3(turbo|nano):)/.test(storedVoice)
+      /^(android:|zerotts:int8:|vieneu:v3(turbo|nano):)/.test(storedVoice)
     )
       voiceId = storedVoice
   } catch {
@@ -85,7 +86,7 @@ interface Run {
   lifetime: AbortController
   options: NarrationOptions
   chapters: Map<number, Promise<ReaderSentence[]>>
-  sentences: Map<string, ReaderSentence>
+  sentences: Map<string, { sentence: ReaderSentence; offset: number }>
   iterator: AsyncGenerator<SpeechBatch> | null
   source: NarrationSource
   ready: boolean
@@ -107,6 +108,97 @@ function newRun(options: NarrationOptions, source: NarrationSource): Run {
     feeding: false,
     pendingFeed: false,
     stopControl: 'cancel',
+  }
+}
+
+function openingEnd(source: string, offset: number, limit: number) {
+  let end = source.length
+  if (end - offset > limit + 12) {
+    const head = source.slice(offset, offset + limit + 1)
+    const clause = Math.max(
+      ...Array.from(head.matchAll(/[,;:!?—] /g), (m) => m.index + 1),
+    )
+    const split = clause >= 28 ? clause : head.lastIndexOf(' ')
+    if (
+      split >= 28 &&
+      /[\p{L}\p{N}]/u.test(head.slice(0, split)) &&
+      /[\p{L}\p{N}]/u.test(source.slice(offset + split))
+    )
+      end = offset + split
+  }
+  return end
+}
+
+// The 3D view has no foliate text ranges. It can prime the worker using
+// the visible text, but only an exact voice/text cache hit can be replayed.
+export function prepare3DPage(page: string, options: NarrationOptions) {
+  if (isAndroid || !page || !/^(zerotts:|vieneu:)/.test(options.voiceId ?? ''))
+    return
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let session: string | undefined
+  function cancel(control: 'cancel' | 'stop') {
+    clearTimeout(timer)
+    if (!session) return
+    void speechApi.control(session, control).catch(() => undefined)
+    session = undefined
+  }
+  function schedule() {
+    if (document.hidden) return cancel('stop')
+    clearTimeout(timer)
+    timer = setTimeout(() => {
+      if (document.hidden || session) return
+      const head = page.slice(0, 480)
+      const first = head.match(/^[^.!?。！？]*[.!?。！？]*/u)?.[0]?.trim() ?? ''
+      const text = first.slice(0, openingEnd(first, 0, 64))
+      if (!/[\p{L}\p{N}]/u.test(text) || text.length > 112) return
+      const id = crypto.randomUUID()
+      session = id
+      void speechApi
+        .prepare(
+          id,
+          { sentences: [{ id: 'page', text }], complete: false },
+          options,
+        )
+        .then(() => {
+          if (session !== id) return speechApi.control(id, 'cancel')
+        })
+        .catch(() => undefined)
+    }, 280)
+  }
+  schedule()
+  document.addEventListener('visibilitychange', schedule)
+  return () => {
+    document.removeEventListener('visibilitychange', schedule)
+    cancel('cancel')
+  }
+}
+
+// Android splits audio inside its player. The other players consume a full
+// waveform per request, so split just the opening at a clause or word boundary.
+// Keep offsets in UTF-16 for word highlights in the original EPUB sentence.
+function* speechParts(
+  run: Run,
+  chapter: ReaderSentence[],
+  start: number,
+  opening: boolean,
+) {
+  let remaining = opening && !isAndroid ? openingSentenceCount : 0
+  for (let i = start; i < chapter.length; i++) {
+    const sentence = chapter[i]!
+    let offset = 0
+    const source = sentence.text
+    do {
+      let end = source.length
+      if (remaining > 0) {
+        const limit = remaining === openingSentenceCount ? 64 : 112
+        remaining--
+        end = openingEnd(source, offset, limit)
+      }
+      const id = offset ? sentence.id + '#' + offset : sentence.id
+      run.sentences.set(id, { sentence, offset })
+      yield { id, text: source.slice(offset, end) }
+      offset = end + 1
+    } while (offset < source.length)
   }
 }
 
@@ -134,6 +226,14 @@ export class Narrator {
     const lang = view.book.metadata?.language
     this.#language = (Array.isArray(lang) ? lang[0] : lang) || 'und'
     const { signal } = this.#lifetime
+    document.addEventListener(
+      'visibilitychange',
+      () => {
+        if (document.hidden) this.#cancelPreparation('stop')
+        else this.#schedulePreparation(0)
+      },
+      { signal },
+    )
     view.addEventListener(
       'draw-annotation',
       (event) => {
@@ -197,7 +297,6 @@ export class Narrator {
   }
 
   enablePreparation() {
-    if (!navigator.userAgent.includes('Linux')) return
     this.#prepareEnabled = true
     this.#schedulePreparation(0)
   }
@@ -208,7 +307,7 @@ export class Narrator {
     clearTimeout(this.#preparationTimer)
     this.#preparationTimer = setTimeout(
       () => void this.#prepareOpening(),
-      delay,
+      Math.max(150, delay),
     )
   }
 
@@ -226,6 +325,11 @@ export class Narrator {
   async #prepareOpening() {
     const location = this.view.lastLocation
     if (!location?.cfi || this.#run || this.#lifetime.signal.aborted) return
+    if (
+      document.hidden ||
+      !/^(zerotts:|vieneu:)/.test(this.#options.voiceId ?? '')
+    )
+      return
     const cfi = location.cfi
     const index = location.section.current
     if (
@@ -238,19 +342,39 @@ export class Narrator {
     const run = newRun(this.#options, { type: 'book', cfi, section: index })
     this.#prepared = run
     try {
-      const chapter = await this.#chapter(run, index)
+      let chapter = await this.#chapter(run, index)
       if (this.#prepared !== run) return
-      const first = firstSentenceAt(chapter, cfi)
+      let first = firstSentenceAt(chapter, cfi)
+      // Covers and chapter ends can have no remaining speech. Follow the
+      // foreground iterator into the next section without scanning the book.
+      if (first < 0 && !run.options.stopAtChapter) {
+        const next = this.#nextSection(index)
+        if (next !== null) {
+          chapter = await this.#chapter(run, next)
+          if (this.#prepared !== run) return
+          first = chapter.length ? 0 : -1
+        }
+      }
       if (first < 0) return
-      const sentences = chapter
-        .slice(first, first + openingSentenceCount)
-        .map(({ id, text }) => ({ id, text }))
-      if (sentences.some(({ text }) => text.length > 480)) return
+      const sentences: SpeechBatch['sentences'] = []
+      for (const part of speechParts(run, chapter, first, true)) {
+        sentences.push(part)
+        if (sentences.length === openingSentenceCount) break
+      }
+      if (!isAndroid && sentences.some(({ text }) => text.length > 480)) return
       const request = this.#starting.then(() => {
         if (this.#prepared !== run) return
         return speechApi.prepare(
           run.id,
-          { sentences, complete: false },
+          {
+            sentences: isAndroid
+              ? sentences.map(({ id, text }) => ({
+                  id,
+                  text: text.slice(0, 384).replace(/[\uD800-\uDBFF]$/, ''),
+                }))
+              : sentences,
+            complete: false,
+          },
           run.options,
         )
       })
@@ -268,6 +392,7 @@ export class Narrator {
     firstOffset: number,
   ): AsyncGenerator<SpeechBatch> {
     let offset = firstOffset
+    let opening = true
     for (
       let index: number | null = firstIndex;
       index !== null;
@@ -277,17 +402,18 @@ export class Narrator {
       const chapter = await this.#chapter(run, index)
       const lastChapter =
         run.options.stopAtChapter || this.#nextSection(index) === null
-      for (let start = offset; start < chapter.length; start += batchSize) {
-        const slice = chapter.slice(start, start + batchSize)
-        for (const sentence of slice) run.sentences.set(sentence.id, sentence)
-        const complete = lastChapter && start + slice.length === chapter.length
-        yield {
-          sentences: slice.map(({ id, text }) => ({
-            id,
-            text,
-          })),
-          complete,
+      const parts = speechParts(run, chapter, offset, opening)
+      let next = parts.next()
+      while (!next.done) {
+        const size = opening ? openingSentenceCount : batchSize
+        const sentences: SpeechBatch['sentences'] = []
+        while (!next.done && sentences.length < size) {
+          sentences.push(next.value)
+          next = parts.next()
         }
+        opening = false
+        const complete = lastChapter && !!next.done
+        yield { sentences, complete }
         if (complete) return
       }
       if (lastChapter) break
@@ -407,7 +533,7 @@ export class Narrator {
         this.#requestFeed(run)
         return
       case 'sentenceStarted': {
-        const sentence = run.sentences.get(event.id) ?? null
+        const sentence = run.sentences.get(event.id)?.sentence ?? null
         this.#publish({
           status: 'playing',
           sentence,
@@ -422,10 +548,15 @@ export class Narrator {
         return
       }
       case 'wordBoundary': {
-        const sentence = run.sentences.get(event.id)
-        if (sentence)
+        const part = run.sentences.get(event.id)
+        if (part)
           this.#schedule(run, () =>
-            this.#showWord(run, sentence, event.start, event.end),
+            this.#showWord(
+              run,
+              part.sentence,
+              part.offset + event.start,
+              part.offset + event.end,
+            ),
           )
         return
       }
@@ -438,6 +569,7 @@ export class Narrator {
       case 'ended':
         this.#cancel(null)
         this.#publish(idleNarration)
+        if (run.source.type === 'preview') this.#schedulePreparation(0)
         return
       case 'error':
         this.#fail(run, `errors.${event.code}`)
@@ -622,7 +754,10 @@ export class Narrator {
       }
     }
     const run = this.#run
-    if (!run && voiceChanged) {
+    if (
+      !run &&
+      (voiceChanged || previous.stopAtChapter !== options.stopAtChapter)
+    ) {
       this.#cancelPreparation('cancel')
       this.#schedulePreparation(0)
       return

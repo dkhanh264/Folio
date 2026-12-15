@@ -1,7 +1,4 @@
-use super::{
-    buffering::ready_to_play,
-    neural::{Audio, WordTime},
-};
+use super::neural::{Audio, WordTime};
 use crate::model::SpokenSentence;
 use std::{
     collections::VecDeque,
@@ -13,7 +10,6 @@ use std::{
 const SDL_INIT_AUDIO: u32 = 0x10;
 const AUDIO_S16LSB: u16 = 0x8010;
 const SDL_AUDIO_PLAYING: c_int = 1;
-const FRAMES_PER_BUFFER: u16 = 512;
 
 #[repr(C)]
 struct AudioSpec {
@@ -117,6 +113,7 @@ pub struct PcmPlayer {
     pub serial: u64,
     device: u32,
     sample_rate: u32,
+    period: u16,
     tracks: VecDeque<Track>,
     capacity: usize,
     started: bool,
@@ -138,12 +135,14 @@ impl PcmPlayer {
         if unsafe { SDL_InitSubSystem(SDL_INIT_AUDIO) } != 0 {
             return Err(device_error());
         }
+        // Keep a device period near 11 ms at both Nano and Zero/Turbo rates.
+        let period = if sample_rate == 24_000 { 256 } else { 512 };
         let spec = AudioSpec {
             freq: sample_rate as c_int,
             format: AUDIO_S16LSB,
             channels: 1,
             silence: 0,
-            samples: FRAMES_PER_BUFFER,
+            samples: period,
             padding: 0,
             size: 0,
             callback: None,
@@ -159,6 +158,7 @@ impl PcmPlayer {
             serial,
             device,
             sample_rate,
+            period,
             tracks: VecDeque::new(),
             capacity,
             started: false,
@@ -178,23 +178,6 @@ impl PcmPlayer {
 
     fn buffered_seconds(&self) -> f64 {
         (self.submitted - self.playhead) as f64 / f64::from(self.sample_rate * 2)
-    }
-
-    pub fn has_lookahead(&self, next_render: f64, elapsed: f64) -> bool {
-        let opener = self.tracks.front().map(|track| {
-            (
-                (track.end - track.start) as f64 / f64::from(self.sample_rate * 2),
-                track.audio.render_time.as_secs_f64(),
-            )
-        });
-        self.tracks.len() >= self.capacity
-            || ready_to_play(
-                self.tracks.len(),
-                self.buffered_seconds(),
-                opener,
-                next_render,
-                elapsed,
-            )
     }
 
     pub fn push(&mut self, sentence: SpokenSentence, audio: Audio) -> Result<(), String> {
@@ -253,6 +236,9 @@ impl PcmPlayer {
     }
 
     pub fn pause(&mut self, paused: bool) -> Result<(), String> {
+        if self.paused == paused {
+            return Ok(());
+        }
         if self.started {
             unsafe { SDL_PauseAudioDevice(self.device, c_int::from(paused)) };
         }
@@ -272,9 +258,7 @@ impl PcmPlayer {
         self.handed_off = self.submitted.saturating_sub(queued);
         // SDL reports samples handed to the device. Account for one audio
         // period before using this cursor to update caption highlights.
-        self.playhead = self
-            .handed_off
-            .saturating_sub(u64::from(FRAMES_PER_BUFFER) * 2);
+        self.playhead = self.handed_off.saturating_sub(u64::from(self.period) * 2);
         if self.tracks.iter().any(|track| {
             !track.announced && track.start <= self.playhead && track.start < self.handed_off
         }) {
@@ -282,9 +266,8 @@ impl PcmPlayer {
         }
         if queued == 0 {
             let empty_since = self.empty_since.get_or_insert_with(Instant::now);
-            let drain = Duration::from_secs_f64(
-                2.0 * f64::from(FRAMES_PER_BUFFER) / f64::from(self.sample_rate),
-            );
+            let drain =
+                Duration::from_secs_f64(2.0 * f64::from(self.period) / f64::from(self.sample_rate));
             if empty_since.elapsed() >= drain {
                 return Some(Signal::Ended);
             }
@@ -403,7 +386,26 @@ mod tests {
         let mut sentences = Vec::new();
         let mut words = Vec::new();
         let mut ended = false;
+        let mut resumed = false;
         while began.elapsed() < Duration::from_secs(5) {
+            if !resumed && player.playhead > 0 {
+                player.pause(true).unwrap();
+                let queued = unsafe { SDL_GetQueuedAudioSize(player.device) };
+                std::thread::sleep(Duration::from_millis(120));
+                assert!(player.poll().is_none());
+                assert_eq!(unsafe { SDL_GetQueuedAudioSize(player.device) }, queued);
+                let resume = Instant::now();
+                player.pause(false).unwrap();
+                while unsafe { SDL_GetQueuedAudioSize(player.device) } == queued {
+                    assert!(resume.elapsed() < Duration::from_secs(1));
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                println!(
+                    "{sample_rate} Hz SDL queue resumed in {:?}",
+                    resume.elapsed()
+                );
+                resumed = true;
+            }
             match player.poll() {
                 Some(Signal::Changed) => sentences.push(player.current().unwrap().unwrap()),
                 Some(Signal::Ended) => {
@@ -418,7 +420,7 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(12));
         }
-        assert!(ended);
+        assert!(ended && resumed);
         assert_eq!(sentences, ["0", "1", "2"]);
         assert_eq!(
             words,

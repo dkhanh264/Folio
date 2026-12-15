@@ -3,10 +3,7 @@ use crate::speech::{
     neural::{Audio, pcm_wave},
     zero_text::normalized_sentence,
 };
-use std::{
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::path::{Path, PathBuf};
 
 pub(in crate::speech) struct Renderer {
     pack: PathBuf,
@@ -60,7 +57,6 @@ impl Renderer {
                     return Ok(Audio {
                         wave: pcm_wave(&samples, RATE)?,
                         words: alignment.finish(source),
-                        render_time: Duration::ZERO,
                     });
                 }
             }
@@ -92,7 +88,6 @@ impl Renderer {
         Ok(Audio {
             wave: pcm_wave(&samples, RATE)?,
             words: alignment.finish(source),
-            render_time: Duration::ZERO,
         })
     }
 }

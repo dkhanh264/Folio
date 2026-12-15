@@ -22,12 +22,15 @@ python scripts/prepare-ios-voices.py --verify-ipa src-tauri/gen/apple/build/arm6
 
 ## Đo trên iPhone thật
 
+Ứng dụng dùng [cơ chế chuẩn bị âm thanh chung](VOICES.md#bắt-đầu-đọc-và-phát-tiếp). Ở tốc độ 1×, Folio nối bộ phát trực tiếp với bộ trộn của AVAudioEngine. Khi thay đổi tốc độ, Folio dùng AVAudioUnitTimePitch để giữ cao độ. Tạm dừng giữ nguyên hàng đợi âm thanh.
+
 Dùng bản Release, ghi lại mẫu iPhone, phiên bản iOS, giọng, tốc độ đọc và ngõ âm thanh. Nhập EPUB tiếng Việt, chọn giọng và bật chế độ máy bay. Dùng **Time Profiler**, **VM Tracker** và **Points of Interest** trong Instruments để đo CPU, RAM và các mốc của Folio. [Đo bộ nhớ bằng Xcode và Instruments](https://developer.apple.com/documentation/xcode/gathering-information-about-memory-use)
 
 - Đo thời gian từ chạm **Đọc** đến âm đầu. Các mốc `Read request` và `First PCM at output clock` trong nhóm `io.folio.reader / Narration` tách độ trễ bên trong app. Ghi âm hoặc quay video để tính cả thời gian xử lý chạm và độ trễ của loa.
 - Đo lần mở trang rồi bấm ngay, lần bấm sau khi app có thời gian chuẩn bị câu đầu và lần đọc lại ngay sau khi dừng. Cố định cùng câu đầu và giọng.
 - Ghi CPU trung bình và RAM đỉnh trong ít nhất 60 giây. Ghi RAM trước khi đọc và sau khi dừng 2 giây, 10 giây. Mốc `Models released` xuất hiện khi app đã đóng các session suy luận.
 - Kiểm tra câu dài, ngày giờ, giọng nhập, chỉnh tốc độ, đổi trang và thứ tự tô từ trên cùng EPUB.
+- Thử ở 1× và 1,5×. Tạm dừng giữa câu, đợi vài giây rồi phát tiếp. Kiểm tra ứng dụng giữ đúng từ, không phát lại đầu câu và không phát tiếng khi đang chuẩn bị. Thử lại khi chuyển từ trang 3D sang đọc to.
 
 ## Apple Account miễn phí
 

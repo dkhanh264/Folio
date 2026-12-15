@@ -14,6 +14,7 @@ import { BookEditor, CollectionEditor, statuses } from './LibraryDialogs'
 import { errorKey, libraryApi } from './ipc'
 import { useLibrary } from './libraryStore'
 import { useFileImports } from './useFileImports'
+import { useAndroidBack } from './useAndroidBack'
 import { Reader } from './reader/Reader'
 import type { BookSort, Collection } from './ipc.generated'
 
@@ -132,6 +133,23 @@ export function LibraryApp() {
     setFilter({ collectionId, query: '', status: null })
     setView('library')
   }
+
+  useAndroidBack(
+    !reader &&
+      Boolean(
+        editor ||
+        view === 'collections' ||
+        filter.collectionId ||
+        filter.query ||
+        filter.status,
+      ),
+    () => {
+      if (view === 'collections') openLibrary(null)
+      else if (filter.query) setFilter({ query: '' })
+      else if (filter.status) setFilter({ status: null })
+      else if (filter.collectionId) setView('collections')
+    },
+  )
 
   async function pick() {
     setPicking(true)
@@ -338,6 +356,26 @@ export function LibraryApp() {
                 />
               </div>
               <div className="filter-controls">
+                <select
+                  className="select-field status-select"
+                  aria-label={t('filter')}
+                  value={filter.status ?? ''}
+                  onChange={(event) =>
+                    setFilter({
+                      status:
+                        statuses.find(
+                          (status) => status === event.target.value,
+                        ) ?? null,
+                    })
+                  }
+                >
+                  <option value="">{t('allStatuses')}</option>
+                  {statuses.map((status) => (
+                    <option key={status} value={status}>
+                      {t(status)}
+                    </option>
+                  ))}
+                </select>
                 <div
                   className="status-pills"
                   role="group"

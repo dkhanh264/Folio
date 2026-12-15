@@ -2,6 +2,7 @@ dist
 coverage
 pnpm-lock.yaml
 src/ipc.generated.ts
+src/folio
 vendor/foliate-js/*.js
 src-tauri/gen
 src-tauri/target

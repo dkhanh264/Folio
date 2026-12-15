@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(target_os = "android", allow(dead_code))] // Includes desktop-only voice pack errors.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum ErrorCode {
@@ -313,6 +314,7 @@ pub struct Annotation {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(target_os = "android", derive(Deserialize))]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct SpeechVoice {
@@ -339,6 +341,7 @@ pub struct VoiceLibrary {
 }
 
 #[derive(Clone, Debug, Deserialize)]
+#[cfg_attr(target_os = "android", derive(Serialize))]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct SpokenSentence {
@@ -347,6 +350,7 @@ pub struct SpokenSentence {
 }
 
 #[derive(Debug, Deserialize)]
+#[cfg_attr(target_os = "android", derive(Serialize))]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct SpeechBatch {
@@ -355,6 +359,7 @@ pub struct SpeechBatch {
 }
 
 #[derive(Debug, Deserialize)]
+#[cfg_attr(target_os = "android", derive(Serialize))]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct SpeechOptions {
@@ -364,6 +369,7 @@ pub struct SpeechOptions {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
+#[cfg_attr(target_os = "android", derive(Serialize))]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum SpeechControl {
@@ -374,6 +380,7 @@ pub enum SpeechControl {
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(target_os = "android", allow(dead_code))] // On Android the Kotlin plugin emits these events.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum SpeechEvent {

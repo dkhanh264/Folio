@@ -12,6 +12,42 @@ use tempfile::tempdir;
 use zip::{ZipWriter, write::SimpleFileOptions};
 
 #[test]
+fn imports_provider_streams_without_paths_or_lengths() {
+    let dir = tempdir().unwrap();
+    let library = Library::open(dir.path().into()).unwrap();
+    let bytes = book_archive("Từ điện thoại", false, false);
+    let name = std::path::Path::new("document:123");
+    let mut reports = Vec::new();
+    let import = |expected| library.import_stream(name, bytes.as_slice(), expected, |_, _| {});
+    let size = bytes.len() as u64;
+    assert_eq!(
+        import(Some(size + 1)).unwrap_err().code,
+        ErrorCode::FileUnavailable
+    );
+    library
+        .import_stream(name, bytes.as_slice(), None, |n, total| {
+            reports.push((n, total))
+        })
+        .unwrap();
+    assert_eq!(reports.last(), Some(&(size, size)));
+    assert_eq!(import(None).unwrap_err().code, ErrorCode::Duplicate);
+    let book = library
+        .snapshot(Default::default())
+        .unwrap()
+        .books
+        .remove(0);
+    assert_eq!(book.title, "Từ điện thoại");
+    assert!(library.open_book(&book.id).is_ok());
+    assert_eq!(
+        library
+            .replace_cover_stream(&book.id, &b"bad"[..])
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidCover
+    );
+}
+
+#[test]
 fn upgrades_m1_library_and_restores_cfi_and_preferences() {
     let temp = tempdir().unwrap();
     let root = temp.path().to_path_buf();

@@ -10,6 +10,7 @@ import {
 } from '../components/Icons'
 import { errorKey, speechApi, type VoicePack } from '../ipc'
 import type { SpeechVoice, VoiceLibrary } from '../ipc.generated'
+import { isAndroid } from '../useAndroidBack'
 import type { NarrationOptions, NarrationState, Narrator } from './narration'
 
 export function NarrationPlayer({
@@ -104,10 +105,20 @@ export function NarrationPlayer({
   )
 }
 
+function PackProgress({ percent, name }: { percent: number; name: string }) {
+  return (
+    <div className="voice-download-progress" role="status">
+      <progress aria-label={name} value={percent} max={100} />
+      <span>{percent}%</span>
+    </div>
+  )
+}
+
 export function NarrationSettings({
   library,
   download,
   downloadBusy,
+  downloadPercent,
   downloadError,
   onVoiceImported,
   options,
@@ -118,6 +129,7 @@ export function NarrationSettings({
   library: VoiceLibrary
   download: (pack: VoicePack) => void
   downloadBusy: VoicePack | null
+  downloadPercent: number
   downloadError: string | null
   onVoiceImported: (voice: SpeechVoice) => void
   options: NarrationOptions
@@ -152,6 +164,9 @@ export function NarrationSettings({
 
   return (
     <div className="reader-options">
+      {isAndroid && !chosen && (
+        <p role="status">{t('speech.androidVoiceHint')}</p>
+      )}
       {chosen && (
         <div className="option-group">
           <label className="option-group">
@@ -182,7 +197,7 @@ export function NarrationSettings({
             >
               {t('speech.preview')}
             </button>
-            {zeroInstalled && (
+            {zeroInstalled && !isAndroid && (
               <button
                 className="button"
                 type="button"
@@ -197,6 +212,9 @@ export function NarrationSettings({
               </button>
             )}
           </div>
+          {isAndroid && !chosen.id.startsWith('android:') && (
+            <p>{t('speech.androidOfflineHint')}</p>
+          )}
           {importState?.status === 'imported' && (
             <p role="status">
               {t('speech.voiceImported', { name: importState.name })}
@@ -207,7 +225,7 @@ export function NarrationSettings({
           )}
         </div>
       )}
-      {(zeroTtsDownloadable || zeroInstalled) && (
+      {(zeroTtsDownloadable || (!isAndroid && zeroInstalled)) && (
         <section
           className="reader-voice-pack"
           aria-busy={downloadBusy === 'zeroTts'}
@@ -216,7 +234,9 @@ export function NarrationSettings({
             {t(
               zeroInstalled
                 ? 'speech.zeroTtsInstalled'
-                : 'speech.zeroTtsDetails',
+                : isAndroid
+                  ? 'speech.androidZeroDetails'
+                  : 'speech.zeroTtsDetails',
             )}
           </p>
           {zeroTtsDownloadable && (
@@ -233,6 +253,9 @@ export function NarrationSettings({
               )}
             </button>
           )}
+          {isAndroid && downloadBusy === 'zeroTts' && (
+            <PackProgress percent={downloadPercent} name="ZeroTTS INT8" />
+          )}
         </section>
       )}
       {vieNeuDownloadable.map((model) => {
@@ -245,11 +268,17 @@ export function NarrationSettings({
             aria-busy={downloadBusy === model}
           >
             <p>
-              {t(
-                model === 'turbo'
-                  ? 'speech.turboDetails'
-                  : 'speech.nanoDetails',
-              )}
+              {isAndroid
+                ? t(
+                    model === 'turbo'
+                      ? 'speech.androidTurboDetails'
+                      : 'speech.androidNanoDetails',
+                  )
+                : t(
+                    model === 'turbo'
+                      ? 'speech.turboDetails'
+                      : 'speech.nanoDetails',
+                  )}
             </p>
             <button
               className="button"
@@ -264,6 +293,9 @@ export function NarrationSettings({
                 { name },
               )}
             </button>
+            {isAndroid && downloadBusy === model && (
+              <PackProgress percent={downloadPercent} name={name} />
+            )}
           </section>
         )
       })}

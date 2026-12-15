@@ -1,3 +1,5 @@
+#[cfg(target_os = "android")]
+mod android;
 mod annotations;
 mod epub;
 mod library;
@@ -10,15 +12,17 @@ mod tests;
 
 use library::Library;
 use model::*;
+#[cfg(not(target_os = "android"))]
+use std::path::PathBuf;
 use std::{
-    path::{Path, PathBuf},
+    path::Path,
     sync::{Arc, Mutex},
 };
 use tauri::{
-    AppHandle, Emitter, Manager, State, WebviewWindow,
+    AppHandle, Manager, State, WebviewWindow,
     ipc::{Channel, Response},
 };
-use tauri_plugin_dialog::{DialogExt, FileAccessMode, FilePath};
+use tauri_plugin_dialog::{DialogExt, FileAccessMode};
 
 struct LibraryState(Result<Arc<Library>, String>);
 
@@ -45,7 +49,8 @@ async fn with_library<T: Send + 'static>(
     background(move || task(&library)).await
 }
 
-fn picked_path(path: FilePath) -> LibraryResult<PathBuf> {
+#[cfg(not(target_os = "android"))]
+fn picked_path(path: tauri_plugin_dialog::FilePath) -> LibraryResult<PathBuf> {
     path.into_path()
         .map_err(|error| LibraryError::new(ErrorCode::Picker, error.to_string()))
 }
@@ -61,17 +66,27 @@ async fn list_library(
 #[tauri::command]
 async fn pick_epubs(window: WebviewWindow, title: String) -> LibraryResult<Vec<String>> {
     background(move || {
+        #[cfg(target_os = "android")]
+        let extensions = [
+            "application/epub+zip",
+            "application/octet-stream",
+            "application/zip",
+        ];
+        #[cfg(not(target_os = "android"))]
+        let extensions = ["epub"];
         let picker = window
             .dialog()
             .file()
             .set_title(title)
-            .add_filter("EPUB", &["epub"])
+            .add_filter("EPUB", &extensions)
             .set_file_access_mode(FileAccessMode::Copy);
         #[cfg(desktop)]
         let picker = picker.set_parent(&window);
-        picker
-            .blocking_pick_files()
-            .unwrap_or_default()
+        let files = picker.blocking_pick_files().unwrap_or_default();
+        #[cfg(target_os = "android")]
+        return android::remember(window.app_handle(), files);
+        #[cfg(not(target_os = "android"))]
+        files
             .into_iter()
             .map(|file| Ok(picked_path(file)?.to_string_lossy().into_owned()))
             .collect()
@@ -90,14 +105,21 @@ fn take_open_files(files: State<'_, OpenFiles>) -> LibraryResult<Vec<String>> {
 
 #[tauri::command]
 async fn import_books(
+    app: AppHandle,
     state: State<'_, LibraryState>,
     paths: Vec<String>,
     on_progress: Channel<ImportProgress>,
 ) -> LibraryResult<ImportSummary> {
+    #[cfg(not(target_os = "android"))]
+    let _ = app;
     with_library(&state, move |library| {
         let total = paths.len() as u32;
         let mut result = ImportSummary::default();
         for (index, path) in paths.iter().enumerate() {
+            #[cfg(target_os = "android")]
+            let document = android::take(&app, path)?;
+            #[cfg(target_os = "android")]
+            let path = &document.name;
             let path = Path::new(path);
             let name = path
                 .file_name()
@@ -114,7 +136,18 @@ async fn import_books(
                 });
             };
             report(0, 0);
-            match library.import(path, report) {
+            #[cfg(target_os = "android")]
+            let imported = android::open(&app, document.file).and_then(|file| {
+                let size = file
+                    .metadata()
+                    .ok()
+                    .filter(|info| info.is_file() && info.len() > 0)
+                    .map(|info| info.len());
+                library.import_stream(path, file, size, report)
+            });
+            #[cfg(not(target_os = "android"))]
+            let imported = library.import(path, report);
+            match imported {
                 Ok(()) => result.imported += 1,
                 Err(error) => result.failures.push(ImportFailure { name, error }),
             }
@@ -153,6 +186,9 @@ async fn choose_cover(
         let Some(file) = picker.blocking_pick_file() else {
             return Ok(false);
         };
+        #[cfg(target_os = "android")]
+        library.replace_cover_stream(&id, android::open(window.app_handle(), file)?)?;
+        #[cfg(not(target_os = "android"))]
         library.replace_cover(&id, &picked_path(file)?)?;
         Ok(true)
     })
@@ -252,7 +288,9 @@ async fn delete_annotation(
     .await
 }
 
+#[cfg(not(target_os = "android"))]
 fn receive_files(app: &AppHandle, paths: impl IntoIterator<Item = PathBuf>) {
+    use tauri::Emitter;
     let paths: Vec<_> = paths
         .into_iter()
         .filter(|path| {
@@ -273,6 +311,10 @@ fn receive_files(app: &AppHandle, paths: impl IntoIterator<Item = PathBuf>) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default().manage(OpenFiles::default());
+    #[cfg(target_os = "android")]
+    let builder = builder
+        .plugin(tauri_plugin_fs::init())
+        .plugin(android::init());
     #[cfg(any(windows, target_os = "linux"))]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
         receive_files(
@@ -288,6 +330,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let data = app.path().app_data_dir();
+            #[cfg(not(target_os = "android"))]
             app.manage(speech::SpeechEngine::new(
                 app.path().resource_dir().ok(),
                 data.as_ref().ok().cloned(),

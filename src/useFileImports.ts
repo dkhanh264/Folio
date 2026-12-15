@@ -4,6 +4,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { libraryApi } from './ipc'
 import { useLibrary } from './libraryStore'
+import { isAndroid } from './useAndroidBack'
 
 export function useFileImports() {
   const enqueue = useLibrary((state) => state.enqueueImport)
@@ -11,7 +12,7 @@ export function useFileImports() {
   const [isDragging, setIsDragging] = useState(false)
 
   useEffect(() => {
-    if (!isTauri()) return
+    if (!isTauri() || isAndroid) return
     let disposed = false
     const cleanup: UnlistenFn[] = []
 
