@@ -1,5 +1,17 @@
 # Giọng đọc trong Folio
 
+## Bắt đầu đọc và phát tiếp
+
+Trên Windows, NixOS và iPhone, Folio chuẩn bị âm thanh cho giọng đang chọn ngay khi bạn mở sách. Ở chế độ văn bản, Folio đợi trang ổn định ít nhất 150 ms rồi tạo trước tối đa hai đoạn. Với câu mở đầu dài, ứng dụng ưu tiên ngắt ở dấu câu và vẫn tô từng từ theo vị trí trong câu gốc. Ở chế độ 3D, Folio đợi 280 ms rồi dùng phần đầu trang để chuẩn bị một đoạn. Khi chuyển sang đọc to, đoạn này chỉ được dùng lại nếu giọng và nội dung khớp chính xác.
+
+Folio bắt đầu phát khi có đoạn đầu tiên. Trên Windows, bộ phát cũng có thể nạp đoạn đầu trong lúc bạn đọc thầm. Nếu bấm đọc ngay khi mở sách, đổi giọng hoặc chọn một vị trí khác, bạn vẫn có thể phải đợi mô hình tạo âm thanh. Trên máy chậm, giọng có thể ngắt quãng khi phần kế tiếp chưa sẵn sàng.
+
+**Tạm dừng** giữ nguyên vị trí phát. Nếu giữ nguyên thiết lập đọc, **Phát tiếp** dùng lại bộ đệm hiện tại. **Dừng đọc** giải phóng mô hình. Folio giữ riêng tối đa 8 MiB trong RAM cho bộ nhớ đệm âm thanh và mốc tô từ. Bộ nhớ này không tính mô hình và hàng đợi đang phát. Ứng dụng không ghi âm thanh của sách ra đĩa. Tạo âm thanh trước có thể tăng mức dùng CPU và pin. Folio hủy việc chuẩn bị khi cửa sổ đọc bị ẩn và giải phóng mô hình sau 60 giây nếu chưa bắt đầu đọc.
+
+## Android
+
+Trên [Android](ANDROID.md), bạn có thể tải riêng từng gói trong **Giọng đọc**. Các gói cung cấp 8 giọng ZeroTTS INT8, 25 giọng VieNeu-TTS v3 Turbo và 11 giọng VieNeu-TTS v3 Nano. Mở **Giọng đọc**, chọn một giọng rồi chạm **Nghe thử giọng**. Bạn cũng có thể dùng giọng ngoại tuyến của Android. Mỗi lần Folio chỉ nạp một mô hình vào bộ nhớ. Bản Android ước lượng thời điểm tô từng từ theo tiến độ phát và chưa hỗ trợ nhập ZIP giọng cá nhân.
+
 ## VieNeu-TTS trên Windows và NixOS
 
 Mở sách và chọn **Giọng đọc → Tải VieNeu-TTS v3 Turbo** hoặc **Tải VieNeu-TTS v3 Nano**. Chọn giọng mang tên gói vừa tải rồi bấm **Nghe thử giọng** hoặc **Đọc to**. Folio nhớ giọng cho lần mở sách tiếp theo. Bạn có thể cài riêng từng gói hoặc dùng cả hai cùng ZeroTTS.
@@ -43,4 +55,4 @@ Chạy `pwsh -File scripts/fetch-zerotts.ps1` ở thư mục dự án trước k
 
 Gói x86-64 dùng NumPy yêu cầu CPU hỗ trợ mức x86-64-v2.
 
-Từ 0.14.1, Folio trên NixOS chuẩn bị tối đa hai câu ở vị trí đang mở và dùng lại âm thanh nếu bạn bắt đầu đọc ở cùng vị trí bằng cùng giọng. Máy tự trả lại bộ nhớ nếu bạn chưa bắt đầu đọc sau 25 giây. Bộ giải mã dùng các khối lớn hơn để giảm số lần chạy, còn Folio tiếp tục kiểm tra cả câu và căn thời điểm tô từ trước khi phát.
+Trên NixOS, Folio dùng bộ đệm SDL 256 khung ở 24 kHz và 512 khung ở 48 kHz. Mỗi lượt chuyển âm thanh cho thiết bị tương ứng khoảng 11 ms. Độ trễ thực tế còn phụ thuộc vào hệ thống âm thanh và thiết bị nghe.

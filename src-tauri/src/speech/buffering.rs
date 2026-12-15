@@ -1,49 +1,107 @@
-pub(super) fn ready_to_play(
-    tracks: usize,
-    seconds: f64,
-    opener: Option<(f64, f64)>,
-    next_render: f64,
-    elapsed: f64,
-) -> bool {
-    // When the opener rendered near real time, keep the full reserve until
-    // another track is ready. This gives slower machines more headroom.
-    let have_headroom = tracks >= 2 || opener.is_some_and(|(play, render)| render <= 0.9 * play);
-    let elapsed = if have_headroom { elapsed } else { 0.0 };
-    if tracks == 1
-        && let Some((play, render)) = opener
-        && play >= 3.5
-        && (0.25..=0.6 * play).contains(&render)
-    {
-        // A full opener with proven headroom can cover the next render with
-        // a smaller margin. Its render time includes some fixed setup cost.
-        let scale = next_render / render;
-        let predicted = next_render - 0.25 * (scale - 1.0).max(0.0);
-        return seconds >= (predicted + 0.15 - elapsed).clamp(2.25, 10.0);
+use super::neural::{Audio, Voice};
+use std::collections::VecDeque;
+
+const MAX_BYTES: usize = 8 * 1024 * 1024;
+
+struct Clip {
+    voice: String,
+    text: String,
+    audio: Audio,
+    bytes: usize,
+}
+
+// Keep PCM and its word timings together. Playback rate is applied by each
+// output device, so changing speed does not invalidate the original samples.
+#[derive(Default)]
+pub(super) struct AudioCache {
+    entries: VecDeque<Clip>,
+    bytes: usize,
+}
+
+impl AudioCache {
+    pub fn get(&mut self, voice: &Voice, text: &str) -> Option<Audio> {
+        let id = voice.describe().id;
+        let index = self
+            .entries
+            .iter()
+            .position(|clip| clip.voice == id && clip.text == text)?;
+        let clip = self.entries.remove(index)?;
+        let audio = clip.audio.clone();
+        self.entries.push_back(clip);
+        Some(audio)
     }
-    let minimum = if tracks >= 2 { 1.75 } else { 2.25 };
-    let reserve = (1.25 * next_render + 0.5 - elapsed).clamp(minimum, 10.0);
-    seconds >= reserve
+
+    pub fn insert(&mut self, voice: &Voice, text: String, audio: &Audio) {
+        let voice = voice.describe().id;
+        let bytes = size_of::<Clip>()
+            + voice.capacity()
+            + text.capacity()
+            + audio.wave.len()
+            + size_of_val(audio.words.as_slice());
+        if bytes > MAX_BYTES {
+            return;
+        }
+        while self.bytes + bytes > MAX_BYTES {
+            self.bytes -= self
+                .entries
+                .pop_front()
+                .expect("non-empty audio cache")
+                .bytes;
+        }
+        self.bytes += bytes;
+        self.entries.push_back(Clip {
+            voice,
+            text,
+            audio: audio.clone(),
+            bytes,
+        });
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::ready_to_play;
+    use super::*;
+    use crate::speech::neural::WordTime;
 
     #[test]
-    fn buffers_longer_when_the_next_sentence_needs_more_time() {
-        assert!(ready_to_play(2, 3.0, None, 1.5, 0.0));
-        assert!(!ready_to_play(2, 3.0, None, 3.0, 0.0));
-        assert!(!ready_to_play(1, 2.0, None, 1.5, 0.0));
-        assert!(ready_to_play(1, 3.0, None, 1.5, 0.0));
-        assert!(!ready_to_play(1, 3.0, None, 3.0, 0.0));
-        assert!(ready_to_play(1, 6.0, None, 3.0, 0.0));
-        assert!(ready_to_play(1, 10.0, None, 12.0, 0.0));
+    fn matches_exact_source_and_voice_and_keeps_word_positions() {
+        let mut cache = AudioCache::default();
+        let voice = Voice::default();
+        let mut audio = Audio::from(vec![42]);
+        audio.words.push(WordTime {
+            start: 0,
+            end: 3,
+            millis: 20,
+        });
+        cache.insert(&voice, "Xin chào".into(), &audio);
+        assert!(cache.get(&Voice::Preset(1), "Xin chào").is_none());
+        assert!(cache.get(&voice, "Xin  chào").is_none());
+        let hit = cache.get(&voice, "Xin chào").unwrap();
+        assert_eq!(hit.words[0].millis, 20);
+        assert_eq!(hit.wave, [42]);
+        #[cfg(any(windows, target_os = "linux"))]
+        {
+            let turbo = Voice::from_id("vieneu:v3turbo:Mai Anh").unwrap();
+            let nano = Voice::from_id("vieneu:v3nano:Mai Anh").unwrap();
+            cache.insert(&turbo, "Xin chào".into(), &audio);
+            assert!(cache.get(&nano, "Xin chào").is_none());
+        }
     }
 
     #[test]
-    fn starts_once_a_render_in_progress_can_finish_during_playback() {
-        assert!(!ready_to_play(2, 4.6, None, 8.0, 5.5));
-        assert!(ready_to_play(2, 4.6, None, 8.0, 6.0));
-        assert!(!ready_to_play(1, 2.0, Some((2.0, 1.0)), 8.0, 9.0));
+    fn evicts_least_recent_and_skips_oversized_audio() {
+        let mut cache = AudioCache::default();
+        let voice = Voice::default();
+        let audio = Audio::from(vec![0; MAX_BYTES / 3]);
+        cache.insert(&voice, "1".into(), &audio);
+        cache.insert(&voice, "2".into(), &audio);
+        assert!(cache.get(&voice, "1").is_some());
+        cache.insert(&voice, "3".into(), &audio);
+        cache.insert(&voice, "4".into(), &Audio::from(vec![0; MAX_BYTES]));
+        assert!(cache.get(&voice, "2").is_none());
+        assert!(cache.get(&voice, "4").is_none());
+        assert!(cache.get(&voice, "1").is_some());
+        assert!(cache.get(&voice, "3").is_some());
+        assert!(cache.bytes <= MAX_BYTES);
     }
 }

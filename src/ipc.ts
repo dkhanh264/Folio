@@ -62,10 +62,15 @@ export type VoicePack = 'zeroTts' | VieNeuModel
 
 export const speechApi = {
   voices: () => invoke<VoiceLibrary>('speech_voices'),
-  downloadVoice: (pack: VoicePack) =>
-    pack === 'zeroTts'
-      ? invoke<VoiceLibrary>('speech_download_zero_tts')
-      : invoke<VoiceLibrary>('speech_download_vieneu', { model: pack }),
+  downloadVoice: (pack: VoicePack, report?: (percent: number) => void) => {
+    const onProgress = new Channel<number>(report)
+    return pack === 'zeroTts'
+      ? invoke<VoiceLibrary>('speech_download_zero_tts', { onProgress })
+      : invoke<VoiceLibrary>('speech_download_vieneu', {
+          model: pack,
+          onProgress,
+        })
+  },
   importVoice: (title: string) =>
     invoke<SpeechVoice | null>('speech_import_voice', { title }),
   prepare: (session: string, batch: SpeechBatch, options: SpeechOptions) =>

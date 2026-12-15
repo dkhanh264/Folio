@@ -464,6 +464,10 @@ button:disabled {
   gap: 0.5rem;
 }
 
+.status-select {
+  display: none;
+}
+
 .status-pills {
   display: inline-flex;
   align-items: center;
@@ -1037,6 +1041,43 @@ button:disabled {
 
 .delete-confirm .button + .button {
   margin-left: 0.45rem;
+}
+
+@media (max-width: 35rem) {
+  .filter-controls {
+    display: grid;
+    width: 100%;
+    grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+  }
+
+  .status-pills {
+    display: none;
+  }
+
+  .filter-controls .select-field {
+    display: block;
+    min-width: 0;
+    min-height: 2.5rem;
+    padding-inline: 0.45rem;
+  }
+}
+
+@media (max-width: 47.99rem) {
+  .nav-item,
+  .button {
+    min-height: 2.5rem;
+  }
+
+  .book-scroll {
+    scrollbar-gutter: auto;
+  }
+
+  .empty-library {
+    min-height: 0;
+    overflow-y: auto;
+    justify-content: safe center;
+    padding-block: 1rem;
+  }
 }
 
 @media (min-width: 48rem) {

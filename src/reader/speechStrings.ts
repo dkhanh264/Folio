@@ -1,6 +1,13 @@
 export const speechStrings = {
   en: {
     readAloud: 'Read aloud',
+    androidOfflineHint:
+      'This voice works offline. The first preview may take a few seconds while Folio prepares the model.',
+    androidVoiceHint:
+      'Download a voice pack below or use an offline Android voice.',
+    androidZeroDetails: 'ZeroTTS INT8 · 8 voices · 354 MB',
+    androidTurboDetails: 'VieNeu-TTS v3 Turbo · 25 voices · 48 kHz · 523 MB',
+    androidNanoDetails: 'VieNeu-TTS v3 Nano · 11 voices · 24 kHz · 284 MB',
     readFromHere: 'Read from here',
     player: 'Read aloud player',
     voice: 'Reading voice',
@@ -39,6 +46,13 @@ export const speechStrings = {
   },
   vi: {
     readAloud: 'Đọc to',
+    androidOfflineHint:
+      'Giọng này dùng được ngoại tuyến. Lần nghe thử đầu tiên có thể mất vài giây để Folio chuẩn bị mô hình.',
+    androidVoiceHint:
+      'Tải một gói giọng bên dưới hoặc dùng giọng ngoại tuyến của Android.',
+    androidZeroDetails: 'ZeroTTS INT8 · 8 giọng · 354 MB',
+    androidTurboDetails: 'VieNeu-TTS v3 Turbo · 25 giọng · 48 kHz · 523 MB',
+    androidNanoDetails: 'VieNeu-TTS v3 Nano · 11 giọng · 24 kHz · 284 MB',
     readFromHere: 'Đọc từ đây',
     player: 'Điều khiển đọc to',
     voice: 'Giọng đọc',

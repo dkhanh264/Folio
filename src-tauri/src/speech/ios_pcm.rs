@@ -1,14 +1,11 @@
-use super::{
-    buffering::ready_to_play,
-    neural::{Audio, WordTime},
-};
+use super::neural::{Audio, WordTime};
 use crate::model::SpokenSentence;
 use std::{collections::VecDeque, ffi::c_void, ptr::NonNull};
 
 const RATE: u32 = 48_000;
 
 unsafe extern "C" {
-    fn folio_ios_audio_new() -> *mut c_void;
+    fn folio_ios_audio_new(adjust_tempo: bool) -> *mut c_void;
     fn folio_ios_audio_free(handle: *mut c_void);
     fn folio_ios_audio_push(handle: *mut c_void, pcm: *const u8, frames: u32) -> bool;
     fn folio_ios_audio_play(handle: *mut c_void, rate: f64) -> bool;
@@ -55,10 +52,11 @@ impl PcmPlayer {
     pub fn new(
         serial: u64,
         capacity: usize,
+        adjust_tempo: bool,
         _: impl Fn(Signal) + Send + Sync + 'static,
     ) -> Result<Self, String> {
         // All AVAudioEngine commands run on the PCM playback coordinator thread.
-        let handle = NonNull::new(unsafe { folio_ios_audio_new() })
+        let handle = NonNull::new(unsafe { folio_ios_audio_new(adjust_tempo) })
             .ok_or("Cannot create iPhone audio output")?;
         Ok(Self {
             serial,
@@ -80,23 +78,6 @@ impl PcmPlayer {
 
     fn buffered_seconds(&self) -> f64 {
         self.submitted.saturating_sub(self.playhead) as f64 / f64::from(RATE) / self.rate
-    }
-
-    pub fn has_lookahead(&self, next_render: f64, elapsed: f64) -> bool {
-        let opener = self.tracks.front().map(|track| {
-            (
-                (track.end - track.start) as f64 / f64::from(RATE) / self.rate,
-                track.audio.render_time.as_secs_f64(),
-            )
-        });
-        self.tracks.len() >= self.capacity
-            || ready_to_play(
-                self.tracks.len(),
-                self.buffered_seconds(),
-                opener,
-                next_render,
-                elapsed,
-            )
     }
 
     pub fn push(&mut self, sentence: SpokenSentence, audio: Audio) -> Result<(), String> {
@@ -160,6 +141,9 @@ impl PcmPlayer {
     }
 
     pub fn pause(&mut self, paused: bool) -> Result<(), String> {
+        if self.paused == paused {
+            return Ok(());
+        }
         if self.started {
             if paused {
                 unsafe { folio_ios_audio_pause(self.handle.as_ptr()) };

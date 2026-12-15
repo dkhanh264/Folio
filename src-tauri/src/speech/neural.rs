@@ -10,7 +10,6 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Sender},
     },
-    time::{Duration, Instant},
 };
 
 pub(super) const ZERO_TTS: &str = "zerotts:int8:";
@@ -117,10 +116,10 @@ pub struct WordTime {
     pub millis: u32,
 }
 
+#[derive(Clone)]
 pub struct Audio {
     pub wave: Wave,
     pub words: Vec<WordTime>,
-    pub render_time: Duration,
 }
 
 #[cfg(test)]
@@ -129,7 +128,6 @@ impl From<Wave> for Audio {
         Self {
             wave,
             words: Vec::new(),
-            render_time: Duration::ZERO,
         }
     }
 }
@@ -172,6 +170,7 @@ pub fn start(store: Arc<VoicePacks>) -> Option<Worker> {
         .spawn(move || {
             let mut model: Option<zero_tts::Synthesizer> = None;
             let mut loaded_vieneu = None;
+            let mut cache = super::buffering::AudioCache::default();
             while let Ok(request) = receiver.recv() {
                 let Request::Generate(job, released) = request else {
                     #[cfg(target_os = "ios")]
@@ -188,6 +187,11 @@ pub fn start(store: Arc<VoicePacks>) -> Option<Worker> {
                 let cancelled =
                     || released.load(Ordering::Relaxed) || job.cancelled.load(Ordering::Relaxed);
                 if cancelled() {
+                    continue;
+                }
+                // A cache hit needs neither model verification nor a running worker process.
+                if let Some(audio) = cache.get(&job.voice, &job.text) {
+                    (job.respond)(Ok(audio));
                     continue;
                 }
                 let vieneu = job.voice.vieneu();
@@ -211,17 +215,16 @@ pub fn start(store: Arc<VoicePacks>) -> Option<Worker> {
                         }
                     }
                 }
-                let began = Instant::now();
-                let mut result = model.as_mut().expect("opened speech model").generate(
+                let result = model.as_mut().expect("opened speech model").generate(
                     &job.text,
                     job.voice.key(),
                     &job.cancelled,
                     &released,
                 );
-                if let Ok(audio) = &mut result {
-                    audio.render_time = began.elapsed();
-                }
                 if !cancelled() {
+                    if let Ok(audio) = &result {
+                        cache.insert(&job.voice, job.text, audio);
+                    }
                     (job.respond)(result);
                 }
             }

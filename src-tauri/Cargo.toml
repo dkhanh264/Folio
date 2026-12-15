@@ -1,6 +1,6 @@
 [package]
 name = "folio"
-version = "0.14.1"
+version = "0.16.1"
 description = "Offline EPUB reader"
 edition = "2024"
 rust-version = "1.95"
@@ -22,7 +22,6 @@ native-zerotts = ["dep:ort", "dep:rand_mt", "dep:sherpa-onnx", "dep:tokenizers"]
 [dependencies]
 base64 = "=0.22.1"
 percent-encoding = "=2.3.2"
-rand_mt = { version = "=6.1.0", default-features = false, optional = true }
 regex = "=1.13.2"
 roxmltree = "=0.21.2"
 rusqlite = { version = "=0.43.0", features = ["bundled"] }
@@ -34,12 +33,15 @@ tauri = { version = "=2.13.0", features = [] }
 tauri-plugin-dialog = "=2.9.0"
 tempfile = "=3.27.0"
 thiserror = "=2.0.21"
-tokenizers = { version = "=0.23.2", default-features = false, features = ["fancy-regex"], optional = true }
 unicode-normalization = "=0.1.26"
 uuid = { version = "=1.29.3", features = ["v4"] }
 zip = { version = "=9.9.0", default-features = false, features = ["deflate"] }
 
-[target.'cfg(not(target_os = "ios"))'.dependencies]
+[target.'cfg(not(target_os = "android"))'.dependencies]
+rand_mt = { version = "=6.1.0", default-features = false, optional = true }
+tokenizers = { version = "=0.23.2", default-features = false, features = ["fancy-regex"], optional = true }
+
+[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "api-24", "load-dynamic"], optional = true }
 
 [target.'cfg(target_os = "ios")'.dependencies]
@@ -47,6 +49,14 @@ ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "
 
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = "=2.5.5"
+
+[target.'cfg(target_os = "android")'.dependencies]
+bytemuck = "=1.25.2"
+jni = "=0.21.1"
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "api-24", "load-dynamic"] }
+rand_mt = { version = "=6.1.0", default-features = false }
+tokenizers = { version = "=0.23.2", default-features = false, features = ["fancy-regex"] }
+tauri-plugin-fs = "=2.8.0"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "=0.62.2", features = ["Foundation_Collections", "Media_Core", "Media_Playback", "Storage_Streams", "Win32_System_SystemInformation", "Win32_System_WinRT"] }

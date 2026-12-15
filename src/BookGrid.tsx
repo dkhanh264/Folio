@@ -130,7 +130,10 @@ export function BookGrid({
       if (width <= 0) return
       const nextColumns = Math.max(
         1,
-        Math.floor((width + GRID_GAP) / (MIN_CARD_WIDTH + GRID_GAP)),
+        Math.floor(
+          (width + GRID_GAP) /
+            ((width < 340 ? 124 : MIN_CARD_WIDTH) + GRID_GAP),
+        ),
       )
       const cardWidth = Math.min(
         MAX_CARD_WIDTH,

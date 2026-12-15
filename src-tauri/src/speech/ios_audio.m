@@ -36,21 +36,28 @@ static void folioAudioError(NSError *error) {
     NSLog(@"Folio audio: %@", error.localizedDescription);
 }
 
-void *folio_ios_audio_new(void) {
+void *folio_ios_audio_new(bool adjustTempo) {
     @autoreleasepool {
         FolioAudio *audio = [[FolioAudio alloc] init];
         audio.engine = [[AVAudioEngine alloc] init];
         audio.player = [[AVAudioPlayerNode alloc] init];
-        audio.pitch = [[AVAudioUnitTimePitch alloc] init];
         audio.format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:48000 channels:1];
         audio.timeline = [[FolioAudioTimeline alloc] init];
-        if (!audio.engine || !audio.player || !audio.pitch || !audio.format || !audio.timeline) {
+        if (!audio.engine || !audio.player || !audio.format || !audio.timeline) {
             return NULL;
         }
         [audio.engine attachNode:audio.player];
-        [audio.engine attachNode:audio.pitch];
-        [audio.engine connect:audio.player to:audio.pitch format:audio.format];
-        [audio.engine connect:audio.pitch to:audio.engine.mainMixerNode format:audio.format];
+        // A speed change starts a new session. At 1x no time stretching or
+        // extra algorithmic latency is needed on either play or resume.
+        if (adjustTempo) {
+            audio.pitch = [[AVAudioUnitTimePitch alloc] init];
+            if (!audio.pitch) return NULL;
+            [audio.engine attachNode:audio.pitch];
+            [audio.engine connect:audio.player to:audio.pitch format:audio.format];
+            [audio.engine connect:audio.pitch to:audio.engine.mainMixerNode format:audio.format];
+        } else {
+            [audio.engine connect:audio.player to:audio.engine.mainMixerNode format:audio.format];
+        }
         return (__bridge_retained void *)audio;
     }
 }
@@ -117,7 +124,9 @@ bool folio_ios_audio_play(void *handle, double rate) {
                 return false;
             }
         }
-        audio.pitch.rate = (float)rate;
+        if (audio.pitch && audio.pitch.rate != (float)rate) {
+            audio.pitch.rate = (float)rate;
+        }
         [audio.player play];
         return true;
     }
@@ -156,8 +165,13 @@ int64_t folio_ios_audio_position(void *handle) {
         if (!time || !time.isSampleTimeValid) {
             return completed > 0 ? completed : -1;
         }
-        double latency = audio.pitch.latency + audio.engine.outputNode.presentationLatency;
-        int64_t estimated = time.sampleTime - (int64_t)(latency * time.sampleRate * audio.pitch.rate);
+        double latency = audio.engine.outputNode.presentationLatency;
+        double rate = 1.0;
+        if (audio.pitch) {
+            latency += audio.pitch.latency;
+            rate = audio.pitch.rate;
+        }
+        int64_t estimated = time.sampleTime - (int64_t)(latency * time.sampleRate * rate);
         return MAX(completed > 0 ? completed : -1, MIN(estimated, timeline.submitted - 1));
     }
 }

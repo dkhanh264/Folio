@@ -145,7 +145,8 @@ impl Library {
         })
     }
 
-    pub fn import(&self, source: &Path, mut progress: impl FnMut(u64, u64)) -> LibraryResult<()> {
+    #[cfg(not(target_os = "android"))]
+    pub fn import(&self, source: &Path, progress: impl FnMut(u64, u64)) -> LibraryResult<()> {
         if !source
             .extension()
             .is_some_and(|extension| extension.eq_ignore_ascii_case("epub"))
@@ -155,13 +156,24 @@ impl Library {
                 "Expected an EPUB file",
             ));
         }
-        let mut source_file = File::open(source).map_err(unavailable)?;
+        let source_file = File::open(source).map_err(unavailable)?;
         let attributes = source_file.metadata().map_err(unavailable)?;
         if !attributes.is_file() {
             return Err(unavailable("Expected a regular file"));
         }
 
-        let size = attributes.len();
+        self.import_stream(source, source_file, Some(attributes.len()), progress)
+    }
+
+    // A documents provider can return a pipe with no known length or seek support.
+    pub fn import_stream(
+        &self,
+        source: &Path,
+        mut source_file: impl Read,
+        expected: Option<u64>,
+        mut progress: impl FnMut(u64, u64),
+    ) -> LibraryResult<()> {
+        let size = expected.unwrap_or(0);
         let mut copied = 0;
         let mut last_reported = 0;
         let mut temp = NamedTempFile::new_in(self.root.join("books"))?;
@@ -182,10 +194,10 @@ impl Library {
                 last_reported = copied;
             }
         }
-        if size != copied {
+        if expected.is_some_and(|len| len != copied) {
             return Err(unavailable("File size changed during import"));
         }
-        progress(copied, size);
+        progress(copied, copied);
         let sha = hash
             .finalize()
             .iter()
@@ -287,10 +299,14 @@ impl Library {
         )))
     }
 
+    #[cfg(not(target_os = "android"))]
     pub fn replace_cover(&self, id: &str, source: &Path) -> LibraryResult<()> {
+        self.replace_cover_stream(id, File::open(source).map_err(unavailable)?)
+    }
+
+    pub fn replace_cover_stream(&self, id: &str, source: impl Read) -> LibraryResult<()> {
         let mut bytes = Vec::new();
-        File::open(source)
-            .map_err(unavailable)?
+        source
             .take(epub::COVER_LIMIT + 1)
             .read_to_end(&mut bytes)
             .map_err(unavailable)?;

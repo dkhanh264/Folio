@@ -17,7 +17,7 @@ use std::{
 };
 use tauri::ipc::Channel;
 
-const PREPARATION_LEASE: Duration = Duration::from_secs(25);
+const PREPARATION_LEASE: Duration = Duration::from_secs(60);
 
 pub fn voices(pack: Option<&VoicePacks>) -> VoiceLibrary {
     let installed = pack.filter(|pack| verify_zero_tts(&pack.zero_tts()).is_ok());
@@ -55,7 +55,6 @@ pub struct SpeechEngine {
 }
 
 enum Message {
-    #[cfg(any(target_os = "linux", target_os = "ios"))]
     Prepare(String, SpeechBatch, SpeechOptions, neural::Voice),
     Start(
         String,
@@ -66,7 +65,7 @@ enum Message {
     ),
     Enqueue(String, SpeechBatch),
     Control(String, SpeechControl),
-    WaveReady(String, String, Result<neural::Audio, String>),
+    WaveReady(Arc<AtomicBool>, String, Result<neural::Audio, String>),
     PcmPlayback(u64, Signal),
     Tick,
 }
@@ -101,7 +100,6 @@ impl SpeechEngine {
             .map_err(|_| unavailable())
     }
 
-    #[cfg(any(target_os = "linux", target_os = "ios"))]
     pub fn prepare(
         &self,
         session: String,
@@ -113,6 +111,16 @@ impl SpeechEngine {
             return Err(failed("Invalid speech preparation"));
         }
         let voice = self.resolve_voice(options.voice_id.as_deref())?;
+        #[cfg(any(windows, target_os = "linux"))]
+        {
+            let store = self.packs.as_ref().ok_or_else(unavailable)?;
+            let path = voice
+                .vieneu()
+                .map_or_else(|| store.zero_tts(), |id| store.vieneu(id));
+            if !path.is_dir() {
+                return Err(unavailable());
+            }
+        }
         self.send(Message::Prepare(session, batch, options, voice))
     }
 
@@ -188,11 +196,9 @@ struct Session {
     queue: VecDeque<SpokenSentence>,
     voice: neural::Voice,
     neural: Option<PcmPlayer>,
-    zero_started: bool,
+    playback_started: bool,
     #[cfg(target_os = "ios")]
     first_pcm_reported: bool,
-    seconds_per_char: Option<f64>,
-    rendering_since: Option<Instant>,
     complete: bool,
     paused: bool,
     requested: bool,
@@ -221,14 +227,13 @@ impl Session {
             voice,
             options,
             neural: None,
-            zero_started: false,
+            playback_started: false,
             #[cfg(target_os = "ios")]
             first_pcm_reported: false,
-            seconds_per_char: None,
-            rendering_since: None,
             complete: batch.complete,
             paused: false,
-            requested: false,
+            // Narrator feeds the next batch immediately after start.
+            requested: !batch.complete,
             deadline,
             cancelled: Arc::new(AtomicBool::new(false)),
             prepared: HashMap::new(),
@@ -265,6 +270,7 @@ impl Session {
         self.deadline = Self::sleep_deadline(&options);
         self.options = options;
         self.complete = batch.complete;
+        self.requested = !batch.complete;
         self.queue = batch.sentences.into();
         self.events = Some(events);
     }
@@ -283,19 +289,20 @@ impl Drop for Session {
 }
 
 fn prepare_neural(session: &mut Session, worker: &neural::Worker, sender: &Sender<Message>) {
-    if session.paused
-        || session
-            .neural
-            .as_ref()
-            .is_some_and(|player| !player.can_buffer())
+    if session
+        .neural
+        .as_ref()
+        .is_some_and(|player| !player.can_buffer())
         || session.prepared.values().any(Option::is_none)
     {
         return;
     }
-    let sentence = if session.events.is_none() {
+    // While paused, keep at most the next two clips ready without touching the playhead.
+    let sentence = if session.events.is_none() || session.paused {
         session
             .queue
             .iter()
+            .take(2)
             .find(|sentence| !session.prepared.contains_key(&sentence.id))
     } else {
         session.queue.front()
@@ -308,7 +315,7 @@ fn prepare_neural(session: &mut Session, worker: &neural::Worker, sender: &Sende
     };
     let output = sender.clone();
     let id = sentence.id.clone();
-    let run = session.id.clone();
+    let run = Arc::clone(&session.cancelled);
     let request = neural::Job {
         voice: session.voice.clone(),
         text: sentence.text.clone(),
@@ -318,7 +325,6 @@ fn prepare_neural(session: &mut Session, worker: &neural::Worker, sender: &Sende
         }),
     };
     if worker.submit(request) {
-        session.rendering_since = Some(Instant::now());
         entry.insert(None);
     } else {
         entry.insert(Some(Err("Offline voice worker stopped".to_owned())));
@@ -333,6 +339,8 @@ fn open_player(
     *serial += 1;
     let generation = *serial;
     let commands = sender.clone();
+    #[cfg(target_os = "ios")]
+    let adjust_tempo = session.options.rate != 1.0;
     let mut playback = PcmPlayer::new(
         generation,
         8,
@@ -342,6 +350,8 @@ fn open_player(
         } else {
             48_000
         },
+        #[cfg(target_os = "ios")]
+        adjust_tempo,
         move |event| {
             let _ = commands.send(Message::PcmPlayback(generation, event));
         },
@@ -385,27 +395,12 @@ fn refill_neural(
             current.neural = Some(open_player(current, serial, sender)?);
         }
         let sentence = current.queue.pop_front().expect("queued sentence");
-        current
-            .neural
-            .as_mut()
-            .expect("PCM player")
-            .push(sentence, wave)
-            .map_err(failed)?;
-    }
-    if let Some(neural) = &mut current.neural
-        && (current.zero_started
-            || (current.complete && current.queue.is_empty())
-            || neural.has_lookahead(
-                current.queue.front().map_or(4.0, |sentence| {
-                    sentence.text.chars().count() as f64 * current.seconds_per_char.unwrap_or(0.05)
-                }),
-                current
-                    .rendering_since
-                    .map_or(0.0, |began| began.elapsed().as_secs_f64()),
-            ))
-    {
-        neural.start().map_err(failed)?;
-        current.zero_started = true;
+        let player = current.neural.as_mut().expect("PCM player");
+        player.push(sentence, wave).map_err(failed)?;
+        // Start the first queued clip before copying or stretching its successors.
+        // start() is idempotent and is never called with an empty queue.
+        player.start().map_err(failed)?;
+        current.playback_started = true;
     }
     Ok(())
 }
@@ -424,21 +419,18 @@ fn run(receiver: Receiver<Message>, sender: Sender<Message>, mut worker: neural:
         let mut wait = deadline.map(|time| time.saturating_duration_since(Instant::now()));
         if let Some(player) = session
             .as_ref()
-            .filter(|session| !session.paused)
+            .filter(|session| session.events.is_some() && !session.paused)
             .and_then(|session| session.neural.as_ref())
         {
             let tick = Duration::from_millis(
                 if cfg!(any(target_os = "linux", target_os = "ios"))
-                    && session.as_ref().is_some_and(|session| session.zero_started)
+                    && session
+                        .as_ref()
+                        .is_some_and(|session| session.playback_started)
                 {
                     15
                 } else if player.needs_word_clock() {
                     30
-                } else if session
-                    .as_ref()
-                    .is_some_and(|session| !session.zero_started)
-                {
-                    40
                 } else {
                     250
                 },
@@ -466,7 +458,6 @@ fn run(receiver: Receiver<Message>, sender: Sender<Message>, mut worker: neural:
                 Err(_) => break,
             },
         };
-        #[cfg(any(target_os = "linux", target_os = "ios"))]
         if let Message::Prepare(id, batch, options, voice) = message {
             if session
                 .as_ref()
@@ -501,13 +492,17 @@ fn run(receiver: Receiver<Message>, sender: Sender<Message>, mut worker: neural:
             if !next.queue.is_empty() {
                 // Open the audio device while ZeroTTS prepares the first wave.
                 prepare_neural(&mut next, &worker, &sender);
-                match open_player(&next, &mut serial, &sender) {
-                    Ok(player) => next.neural = Some(player),
-                    Err(error) => {
-                        eprintln!("Folio playback: {error}");
-                        next.notify(SpeechEvent::Error { code: error.code });
-                        worker.release();
-                        continue;
+                if let Some(player) = &mut next.neural {
+                    player.set_rate(next.options.rate);
+                } else {
+                    match open_player(&next, &mut serial, &sender) {
+                        Ok(player) => next.neural = Some(player),
+                        Err(error) => {
+                            eprintln!("Folio playback: {error}");
+                            next.notify(SpeechEvent::Error { code: error.code });
+                            worker.release();
+                            continue;
+                        }
                     }
                 }
             }
@@ -523,25 +518,21 @@ fn run(receiver: Receiver<Message>, sender: Sender<Message>, mut worker: neural:
                     current.requested = false;
                     Ok(())
                 }
-                Message::WaveReady(run, id, result) if run == current.id => {
-                    current.rendering_since = None;
+                Message::WaveReady(run, id, result) if Arc::ptr_eq(&run, &current.cancelled) => {
                     if current.events.is_none() && result.is_err() {
                         session = None;
                         worker.release();
                         continue;
                     }
-                    if !current.zero_started
+                    #[cfg(windows)]
+                    if current.events.is_none()
+                        && runtime.is_ok()
+                        && current.queue.front().is_some_and(|first| first.id == id)
                         && let Ok(audio) = &result
-                        && let Some(sentence) =
-                            current.queue.iter().find(|sentence| sentence.id == id)
+                        && let Ok(mut player) = open_player(current, &mut serial, &sender)
+                        && player.prime(&audio.wave).is_ok()
                     {
-                        let pace = audio.render_time.as_secs_f64()
-                            / sentence.text.chars().count().max(1) as f64;
-                        current.seconds_per_char = Some(
-                            current
-                                .seconds_per_char
-                                .map_or(pace, |recent| (recent + pace) / 2.0),
-                        );
+                        current.neural = Some(player);
                     }
                     if let Some(slot) = current.prepared.get_mut(&id) {
                         *slot = Some(result);
@@ -564,7 +555,11 @@ fn run(receiver: Receiver<Message>, sender: Sender<Message>, mut worker: neural:
                     continue;
                 }
                 Message::Control(id, control) if id == current.id => {
-                    current.paused = matches!(control, SpeechControl::Pause);
+                    let paused = matches!(control, SpeechControl::Pause);
+                    if current.paused == paused {
+                        continue;
+                    }
+                    current.paused = paused;
                     let result = current
                         .neural
                         .as_mut()
@@ -583,6 +578,7 @@ fn run(receiver: Receiver<Message>, sender: Sender<Message>, mut worker: neural:
                         .is_some_and(|neural| neural.serial == serial) =>
                 {
                     match signal {
+                        Signal::Changed if current.paused => Ok(()),
                         Signal::Changed => {
                             let result = current
                                 .neural

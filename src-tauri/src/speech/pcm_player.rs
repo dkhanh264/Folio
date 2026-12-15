@@ -1,7 +1,4 @@
-use super::{
-    buffering::ready_to_play,
-    neural::{Audio, WordTime},
-};
+use super::neural::{Audio, WordTime};
 use crate::model::SpokenSentence;
 use std::{collections::VecDeque, sync::Arc};
 use windows::{
@@ -64,6 +61,7 @@ pub struct PcmPlayer {
     pub serial: u64,
     player: MediaPlayer,
     list: MediaPlaybackList,
+    primed: Option<MediaPlaybackItem>,
     tracks: VecDeque<Track>,
     capacity: usize,
     started: bool,
@@ -121,6 +119,7 @@ impl PcmPlayer {
             serial,
             player,
             list,
+            primed: None,
             tracks: VecDeque::new(),
             capacity,
             started: false,
@@ -152,29 +151,26 @@ impl PcmPlayer {
         self.tracks.iter().map(|track| track.seconds).sum::<f64>() / self.rate
     }
 
-    pub fn has_lookahead(&self, next_render: f64, elapsed: f64) -> bool {
-        let opener = self.tracks.front().map(|track| {
-            (
-                track.seconds / self.rate,
-                track.audio.render_time.as_secs_f64(),
-            )
-        });
-        self.full()
-            || ready_to_play(
-                self.tracks.len(),
-                self.buffered_seconds(),
-                opener,
-                next_render,
-                elapsed,
-            )
-    }
-
-    pub fn push(&mut self, sentence: SpokenSentence, audio: Audio) -> WinResult<()> {
-        let item = wave_item(&audio.wave)?;
+    fn append(&self, wave: &[u8]) -> WinResult<MediaPlaybackItem> {
+        let item = wave_item(wave)?;
         self.list.Items()?.Append(&item)?;
         if self.tracks.is_empty() && !self.started {
             self.player.SetSource(&self.list)?;
         }
+        Ok(item)
+    }
+
+    // AutoPlay is off. Only the matching promoted session can consume this item.
+    pub fn prime(&mut self, wave: &[u8]) -> WinResult<()> {
+        self.primed = Some(self.append(wave)?);
+        Ok(())
+    }
+
+    pub fn push(&mut self, sentence: SpokenSentence, audio: Audio) -> WinResult<()> {
+        let item = match self.primed.take() {
+            Some(first) => first,
+            None => self.append(&audio.wave)?,
+        };
         // ZeroTTS supplies PCM WAV with the standard 44-byte header.
         let bytes_per_second = u32::from_le_bytes(audio.wave[28..32].try_into().unwrap());
         self.tracks.push_back(Track {
@@ -295,6 +291,92 @@ mod tests {
         sync::mpsc,
         time::{Duration, Instant},
     };
+
+    #[test]
+    #[ignore = "requires the three installed Folio packs and Windows audio output"]
+    fn prepared_voice_start_and_resume() {
+        use crate::speech::{neural, packs::VoicePacks, zero_tts};
+        use std::sync::atomic::AtomicBool;
+        let _runtime = WinRt::initialize().unwrap();
+        let data = std::path::PathBuf::from(std::env::var_os("FOLIO_TEST_DATA").unwrap());
+        let runtime = zero_tts::Runtime::find(Some(&std::env::current_dir().unwrap())).unwrap();
+        let mut worker = neural::start(Arc::new(VoicePacks::new(data, runtime))).unwrap();
+        for id in [
+            "zerotts:int8:maichi",
+            "vieneu:v3nano:Mai Anh",
+            "vieneu:v3turbo:Mai Anh",
+        ] {
+            let sentence = SpokenSentence {
+                id: "opening".into(),
+                text: "Hôm nay, chúng ta cùng đọc một câu chuyện mới.".into(),
+            };
+            let render = || {
+                let (tx, rx) = mpsc::channel();
+                assert!(worker.submit(neural::Job {
+                    voice: neural::Voice::from_id(id).unwrap(),
+                    text: sentence.text.clone(),
+                    cancelled: Arc::new(AtomicBool::new(false)),
+                    respond: Box::new(move |result| tx.send(result).unwrap()),
+                }));
+                rx.recv_timeout(Duration::from_secs(150)).unwrap().unwrap()
+            };
+            let began = Instant::now();
+            let original = render();
+            let cold = began.elapsed();
+            let cached = Instant::now();
+            let audio = render();
+            let hit = cached.elapsed();
+            assert_eq!(original.wave.len(), audio.wave.len());
+            let (tx, rx) = mpsc::channel();
+            let mut player = PcmPlayer::new(1, 3, move |s| {
+                let _ = tx.send(s);
+            })
+            .unwrap();
+            player.prime(&audio.wave).unwrap();
+            std::thread::sleep(Duration::from_millis(400));
+            assert!(player.current().unwrap().is_none());
+            assert_eq!(
+                player
+                    .player
+                    .PlaybackSession()
+                    .unwrap()
+                    .Position()
+                    .unwrap()
+                    .Duration,
+                0
+            );
+            let start = Instant::now();
+            player.push(sentence, audio).unwrap();
+            player.start().unwrap();
+            while player.current().unwrap().is_none() {
+                assert!(matches!(
+                    rx.recv_timeout(Duration::from_secs(5)),
+                    Ok(Signal::Changed)
+                ));
+            }
+            let started = start.elapsed();
+            let session = player.player.PlaybackSession().unwrap();
+            std::thread::sleep(Duration::from_millis(350));
+            player.pause(true).unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+            let frame = session.Position().unwrap().Duration;
+            assert!(frame > 0);
+            std::thread::sleep(Duration::from_millis(150));
+            assert_eq!(session.Position().unwrap().Duration, frame);
+            let resume = Instant::now();
+            player.pause(false).unwrap();
+            while session.Position().unwrap().Duration <= frame {
+                assert!(resume.elapsed() < Duration::from_secs(3));
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            println!(
+                "{id} generation {cold:?}, cache {hit:?}, playing {started:?}, resume to cursor advance {:?}",
+                resume.elapsed()
+            );
+            assert!(player.current().unwrap().is_none());
+        }
+        worker.release();
+    }
 
     #[test]
     #[ignore = "requires the Windows audio output"]

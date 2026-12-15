@@ -20,8 +20,30 @@ export class EPUB {
   sections: {
     id: string
     linear?: string
+    size?: number
+    cfi?: string
     load: () => Promise<string | null>
     unload: () => void
+    createDocument?: () => Promise<Document>
+    resolveHref?: (href: string) => string
   }[]
   transformTarget: EventTarget
+  loadBlob?: (name: string, mime?: string) => Promise<Blob | null>
+  getCover?: () => Promise<Blob | null>
+  resolveCFI?: (cfi: string) => {
+    index: number
+    anchor?: (doc: Document) => Range | Element | null
+  } | null
+  resolveHref?: (href: string) => {
+    index: number
+    anchor?: (doc: Document) => Element | number | null
+  } | null
+  resources?: {
+    manifest?: {
+      id: string
+      href: string
+      mediaType?: string
+      properties?: string[]
+    }[]
+  }
 }

@@ -281,3 +281,51 @@ export function ControlsIcon(props: IconProps) {
     </Svg>
   )
 }
+
+export function Book3dIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M12 6.5V20" />
+      <path d="M2 18.5V5.5l10 1 10-1v13l-10 1.5-10-1.5Z" />
+      <path d="M5 9.5l4 .4" />
+      <path d="M19 9.5l-4 .4" />
+    </Svg>
+  )
+}
+
+export function BookClosedIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
+    </Svg>
+  )
+}
+
+export function SpreadIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M12 4v16" />
+    </Svg>
+  )
+}
+
+export function VolumeIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+      <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+      <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+    </Svg>
+  )
+}
+
+export function VolumeMuteIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+      <line x1="22" x2="16" y1="9" y2="15" />
+      <line x1="16" x2="22" y1="9" y2="15" />
+    </Svg>
+  )
+}

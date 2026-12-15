@@ -198,11 +198,7 @@ impl Synthesizer {
                             {
                                 break;
                             }
-                            Reply::Wave(Audio {
-                                wave,
-                                words,
-                                render_time: Duration::ZERO,
-                            })
+                            Reply::Wave(Audio { wave, words })
                         }
                         _ => break,
                     };

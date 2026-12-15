@@ -1,10 +1,18 @@
 //! ONNX Runtime implementation of the pinned ZeroTTS graph contract.
 //! The ZeroWeight AI reference implementation is MIT licensed. See zero-tts/NOTICE.
 
+#[cfg(not(target_os = "android"))]
 mod alignment;
+#[cfg(target_os = "android")]
+mod android;
 mod arrays;
 mod codec;
+#[cfg(target_os = "android")]
+mod nano;
+#[cfg(not(target_os = "android"))]
 pub(super) mod renderer;
+#[cfg(target_os = "android")]
+mod turbo;
 
 #[cfg(target_os = "ios")]
 pub(super) use arrays::stage_voice;
@@ -99,6 +107,9 @@ impl Model {
             return Err("Invalid ZeroTTS tokenizer".into());
         }
         let onnx = root.join("onnx");
+        #[cfg(target_os = "android")]
+        let environment = android::environment()?;
+        #[cfg(not(target_os = "android"))]
         let environment = ort::init()
             .with_name("Folio ZeroTTS")
             .with_telemetry(false)

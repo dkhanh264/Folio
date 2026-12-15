@@ -55,9 +55,13 @@ const flows: ReaderFlow[] = ['paginated', 'scrolled']
 export function ReaderSettingsPanel({
   settings,
   change,
+  viewMode,
+  onViewModeChange,
 }: {
   settings: ReaderSettings
   change: (settings: ReaderSettings) => void
+  viewMode?: '3d' | 'text' | undefined
+  onViewModeChange?: ((mode: '3d' | 'text') => void) | undefined
 }) {
   const { t } = useTranslation()
   return (
@@ -95,13 +99,26 @@ export function ReaderSettingsPanel({
           role="group"
           aria-label={t('reader.layout')}
         >
+          {onViewModeChange && (
+            <button
+              type="button"
+              className="segmented-option"
+              aria-pressed={viewMode === '3d'}
+              onClick={() => onViewModeChange('3d')}
+            >
+              {t('reader.book3d')}
+            </button>
+          )}
           {flows.map((flow) => (
             <button
               key={flow}
               type="button"
               className="segmented-option"
-              aria-pressed={settings.flow === flow}
-              onClick={() => change({ ...settings, flow })}
+              aria-pressed={viewMode !== '3d' && settings.flow === flow}
+              onClick={() => {
+                onViewModeChange?.('text')
+                change({ ...settings, flow })
+              }}
             >
               {t(`reader.${flow}`)}
             </button>
