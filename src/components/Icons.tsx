@@ -31,8 +31,20 @@ function Svg({
 export function BrandMarkIcon(props: IconProps) {
   return (
     <Svg {...props}>
-      <path d="M12 7v14" />
-      <path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z" />
+      <path
+        fill="currentColor"
+        stroke="none"
+        d="M4 2q4 0 7.2 3.4v13Q8 15.5 4 15.5ZM20 2q-4 0-7.2 3.4v13Q16 15.5 20 15.5Z"
+      />
+      <path d="M1.5 6v12q6-.6 10.5 3 4.5-3.6 10.5-3V6" />
+    </Svg>
+  )
+}
+
+export function SortIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M3 5h12M3 10h9M3 15h5m10-6v11m-4-4 4 4 4-4" />
     </Svg>
   )
 }

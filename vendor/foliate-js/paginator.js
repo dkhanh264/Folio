@@ -17,10 +17,18 @@ const debounce = (f, wait, immediate) => {
 }
 
 const lerp = (min, max, x) => x * (max - min) + min
-const easeOutQuad = x => 1 - (1 - x) * (1 - x)
-const animate = (a, b, duration, ease, render) => new Promise(resolve => {
+const easeOutSmooth = x => 1 - Math.pow(1 - x, 3.2)
+const animate = (a, b, duration, ease, render, register) => new Promise(resolve => {
     let start
+    let rafId = 0
+    const cancel = () => {
+        if (rafId) cancelAnimationFrame(rafId)
+        rafId = 0
+        resolve()
+    }
+    register?.(cancel)
     const step = now => {
+        rafId = 0
         if (document.hidden) {
             render(lerp(a, b, 1))
             return resolve()
@@ -28,14 +36,14 @@ const animate = (a, b, duration, ease, render) => new Promise(resolve => {
         start ??= now
         const fraction = Math.min(1, (now - start) / duration)
         render(lerp(a, b, ease(fraction)))
-        if (fraction < 1) requestAnimationFrame(step)
+        if (fraction < 1) rafId = requestAnimationFrame(step)
         else resolve()
     }
     if (document.hidden) {
         render(lerp(a, b, 1))
         return resolve()
     }
-    requestAnimationFrame(step)
+    rafId = requestAnimationFrame(step)
 })
 
 // collapsed range doesn't return client rects sometimes (or always?)
@@ -210,7 +218,13 @@ const setStylesImportant = (el, styles) => {
 }
 
 class View {
-    #observer = new ResizeObserver(() => this.expand())
+    #expandRaf = 0
+    #observer = new ResizeObserver(() => {
+        if (!this.#expandRaf) this.#expandRaf = requestAnimationFrame(() => {
+            this.#expandRaf = 0
+            this.expand()
+        })
+    })
     #element = document.createElement('div')
     #iframe = document.createElement('iframe')
     #contentRange = document.createRange()
@@ -284,13 +298,23 @@ class View {
         if (this.#column) this.columnize(layout)
         else this.scrolled(layout)
     }
-    scrolled({ gap, columnWidth }) {
+    scrolled({ gap, columnWidth, height, margin }) {
         const vertical = this.#vertical
         const doc = this.document
+        // A paginated iframe may span hundreds of columns. Measure the
+        // chapter at the viewport width before calculating its scroll extent.
+        const inline = vertical ? 'height' : 'width'
+        this.#iframe.style[inline] = '100%'
+        this.#element.style[inline] = '100%'
         setStylesImportant(doc.documentElement, {
+            '--folio-scroll-height': `${Math.max(1, height - 2 * margin)}px`,
             'box-sizing': 'border-box',
             'padding': vertical ? `${gap}px 0` : `0 ${gap}px`,
             'column-width': 'auto',
+            'column-count': 'auto',
+            'column-gap': 'normal',
+            'overflow-wrap': 'break-word',
+            'border': '0', 'margin': '0',
             'height': 'auto',
             'width': 'auto',
         })
@@ -411,6 +435,10 @@ class View {
         return this.#overlayer
     }
     destroy() {
+        if (this.#expandRaf) {
+            cancelAnimationFrame(this.#expandRaf)
+            this.#expandRaf = 0
+        }
         if (this.document) this.#observer.unobserve(this.document.body)
     }
 }
@@ -422,7 +450,13 @@ export class Paginator extends HTMLElement {
         'max-inline-size', 'max-block-size', 'max-column-count',
     ]
     #root = this.attachShadow({ mode: 'closed' })
-    #observer = new ResizeObserver(() => this.render())
+    #renderRaf = 0
+    #observer = new ResizeObserver(() => {
+        if (!this.#renderRaf) this.#renderRaf = requestAnimationFrame(() => {
+            this.#renderRaf = 0
+            this.render()
+        })
+    })
     #top
     #background
     #container
@@ -434,7 +468,9 @@ export class Paginator extends HTMLElement {
     #margin = 0
     #index = -1
     #anchor = 0 // anchor view to a fraction (0-1), Range, or Element
-    #justAnchored = false
+    #anchoredOffset = null
+    #lastBoundaryWheel = -Infinity
+    #cancelScrollAnim = null
     #locked = false // while true, prevent any further navigation
     #styles
     #styleMap = new WeakMap()
@@ -554,16 +590,21 @@ export class Paginator extends HTMLElement {
         this.#container.addEventListener('scroll', () => this.dispatchEvent(new Event('scroll')))
         this.#container.addEventListener('scroll', debounce(() => {
             if (this.scrolled) {
-                if (this.#justAnchored) this.#justAnchored = false
-                else this.#afterScroll('scroll')
+                const anchored = this.#anchoredOffset
+                this.#anchoredOffset = null
+                if (anchored == null || Math.abs(this.start - anchored) > 1)
+                    this.#afterScroll('scroll')
             }
         }, 250))
 
         const opts = { passive: false }
+        const wheel = this.#onWheel.bind(this)
+        this.#container.addEventListener('wheel', wheel, opts)
         this.addEventListener('touchstart', this.#onTouchStart.bind(this), opts)
         this.addEventListener('touchmove', this.#onTouchMove.bind(this), opts)
         this.addEventListener('touchend', this.#onTouchEnd.bind(this))
         this.addEventListener('load', ({ detail: { doc } }) => {
+            doc.addEventListener('wheel', wheel, opts)
             doc.addEventListener('touchstart', this.#onTouchStart.bind(this), opts)
             doc.addEventListener('touchmove', this.#onTouchMove.bind(this), opts)
             doc.addEventListener('touchend', this.#onTouchEnd.bind(this))
@@ -720,7 +761,7 @@ export class Paginator extends HTMLElement {
             this.#header.replaceChildren()
             this.#footer.replaceChildren()
 
-            return { flow, margin, gap, columnWidth }
+            return { flow, width, height, margin, gap, columnWidth }
         }
 
         const divisor = Math.min(maxColumnCount, Math.ceil(size / maxInlineSize))
@@ -815,10 +856,30 @@ export class Paginator extends HTMLElement {
             })
         })
     }
+    // Each EPUB spine item is an independent document. A new gesture
+    // at its boundary should enter the next item, even on a short cover.
+    #atEdge(direction) {
+        return direction > 0 ? this.viewSize - this.end <= 2 : this.start <= 1
+    }
+    #onWheel(e) {
+        if (!this.scrolled || !this.#view || this.#vertical || e.ctrlKey || e.shiftKey
+            || e.defaultPrevented || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return
+        const direction = Math.sign(e.deltaY)
+        if (!this.#atEdge(direction)) return
+        // Consume only the boundary gesture. Otherwise the browser may
+        // also scroll the freshly mounted chapter past its opening lines.
+        if (e.cancelable) e.preventDefault()
+        const now = performance.now()
+        const elapsed = now - this.#lastBoundaryWheel
+        this.#lastBoundaryWheel = now
+        if (elapsed > 200) void this.#turnPage(direction)
+    }
     #onTouchStart(e) {
         const touch = e.changedTouches[0]
         this.#touchState = {
             x: touch?.screenX, y: touch?.screenY,
+            top: this.scrolled && this.start <= 1,
+            bottom: this.scrolled && this.#view && this.#atEdge(1),
             t: e.timeStamp,
             vx: 0, xy: 0,
         }
@@ -845,9 +906,19 @@ export class Paginator extends HTMLElement {
         this.#touchScrolled = true
         this.scrollBy(dx, dy)
     }
-    #onTouchEnd() {
+    #onTouchEnd(e) {
+        if (this.scrolled) {
+            const state = this.#touchState
+            const touch = e.changedTouches[0]
+            if (!touch || !state || state.pinched || this.#vertical || e.touches.length) return
+            const dy = state.y - touch.screenY
+            if (Math.abs(dy) < 48 || Math.abs(dy) < Math.abs(state.x - touch.screenX)) return
+            if (dy > 0 ? state.bottom : state.top) void this.#turnPage(Math.sign(dy))
+            return
+        }
+        // Taps are handled by the reader. Snapping would undo its page turn.
+        if (!this.#touchScrolled) return
         this.#touchScrolled = false
-        if (this.scrolled) return
 
         // XXX: Firefox seems to report scale as 1... sometimes...?
         // at this point I'm basically throwing `requestAnimationFrame` at
@@ -893,14 +964,31 @@ export class Paginator extends HTMLElement {
         }
         // FIXME: vertical-rl only, not -lr
         if (this.scrolled && this.#vertical) offset = -offset
-        if ((reason === 'snap' || smooth) && this.hasAttribute('animated')) return animate(
-            element[scrollProp], offset, 300, easeOutQuad,
-            x => element[scrollProp] = x,
-        ).then(() => {
-            this.#scrollBounds = [offset, this.atStart ? 0 : size, this.atEnd ? 0 : size]
-            this.#afterScroll(reason)
-        })
-        else {
+        if (this.#cancelScrollAnim) {
+            this.#cancelScrollAnim()
+            this.#cancelScrollAnim = null
+        }
+        if ((reason === 'snap' || smooth) && this.hasAttribute('animated')) {
+            const from = element[scrollProp]
+            const dist = Math.abs(offset - from)
+            const dur = Math.max(160, Math.min(340, Math.round(340 * Math.pow(Math.min(1, dist / Math.max(1, size)), 0.55))))
+            let cancelled = false
+            return animate(
+                from, offset, dur, easeOutSmooth,
+                x => { element[scrollProp] = x },
+                cancel => {
+                    this.#cancelScrollAnim = () => {
+                        cancelled = true
+                        cancel()
+                    }
+                },
+            ).then(() => {
+                if (cancelled) return
+                this.#cancelScrollAnim = null
+                this.#scrollBounds = [offset, this.atStart ? 0 : size, this.atEnd ? 0 : size]
+                this.#afterScroll(reason)
+            })
+        } else {
             element[scrollProp] = offset
             this.#scrollBounds = [offset, this.atStart ? 0 : size, this.atEnd ? 0 : size]
             this.#afterScroll(reason)
@@ -945,12 +1033,14 @@ export class Paginator extends HTMLElement {
             this.start - size, this.end - size, this.#getRectMapper())
     }
     #afterScroll(reason) {
+        // A debounced scroll can finish after the reader returns to the shelf.
+        if (!this.#view?.document) return
         const range = this.#getVisibleRange()
         this.#lastVisibleRange = range
         // don't set new anchor if relocation was to scroll to anchor
         if (reason !== 'selection' && reason !== 'navigation' && reason !== 'anchor')
             this.#anchor = range
-        else this.#justAnchored = true
+        else this.#anchoredOffset = this.start
 
         const index = this.#index
         const detail = { reason, range, index }
@@ -1043,10 +1133,10 @@ export class Paginator extends HTMLElement {
         return this.#scrollToPage(page, 'page', true).then(() => page >= pages - 1)
     }
     get atStart() {
-        return this.#adjacentIndex(-1) == null && this.page <= 1
+        return this.#adjacentIndex(-1) == null && (this.scrolled ? this.#atEdge(-1) : this.page <= 1)
     }
     get atEnd() {
-        return this.#adjacentIndex(1) == null && this.page >= this.pages - 2
+        return this.#adjacentIndex(1) == null && (this.scrolled ? this.#atEdge(1) : this.page >= this.pages - 2)
     }
     #adjacentIndex(dir) {
         for (let index = this.#index + dir; this.#canGoToIndex(index); index += dir)
@@ -1115,6 +1205,10 @@ export class Paginator extends HTMLElement {
         this.#view.document.defaultView.focus()
     }
     destroy() {
+        if (this.#renderRaf) {
+            cancelAnimationFrame(this.#renderRaf)
+            this.#renderRaf = 0
+        }
         this.#observer.unobserve(this)
         this.#view?.destroy()
         this.#view = null

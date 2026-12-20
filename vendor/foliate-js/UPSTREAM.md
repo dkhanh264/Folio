@@ -7,3 +7,7 @@ Folio constructs EPUB objects with a Rust ZIP entry loader. Its local changes re
 Folio also supports a separate overlay ID for each annotation so a highlight and a note can share the same CFI.
 
 Folio exposes the existing sentence segmenter as plain text and DOM ranges for native speech. It forwards the paginator's relocation reason so speech can distinguish manual navigation from following the current sentence.
+
+The paginator snaps only after a touch scroll so a tap at the page edge can turn the page without a competing snap.
+
+In scroll mode Folio remeasures the iframe and images at the viewport size, tracks anchored offsets separately from manual scrolling, and supports wheel or swipe navigation across section boundaries.

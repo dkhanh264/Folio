@@ -4,9 +4,13 @@ Folio là ứng dụng đọc EPUB cho Windows, NixOS, iPhone và [Android](docs
 
 ## Dùng thư viện
 
-Bấm **Nhập EPUB** và chọn một hoặc nhiều tệp. Trên desktop có thể kéo tệp vào cửa sổ Folio. Bấm nút **…** cạnh sách để sửa thông tin, đổi bìa, cập nhật trạng thái đọc hoặc thêm vào bộ sưu tập. Folio lưu bản sao trong app data và giữ nguyên tệp nguồn.
+Bấm **Nhập EPUB** và chọn một hoặc nhiều tệp. Trên desktop có thể kéo tệp vào cửa sổ Folio. Folio lưu bản sao trong app data và giữ nguyên tệp nguồn.
 
-Bấm bìa để đọc. **Mục lục** đưa bạn tới chương đã chọn. **Tìm trong sách** hỗ trợ từ khóa tiếng Việt không dấu. Dùng phím mũi tên, Page Up, Page Down hoặc Space để lật trang trên desktop. Folio dùng lại vị trí CFI đã lưu khi bạn mở sách lần sau.
+Trong **Tủ sách**, các cuốn được xếp đứng, quay gáy ra ngoài. Folio lấy màu và một dải họa tiết từ bìa thật để trang trí gáy. Bấm hoặc chạm vào gáy để rút cuốn sách ra, xem bìa rồi mở ở vị trí đã lưu. Bấm **…** ở chân gáy để sửa thông tin, đổi bìa, cập nhật trạng thái đọc hoặc thêm vào bộ sưu tập. Bạn có thể tắt **Hiệu ứng mở sách và lật trang** trong phần tùy chỉnh giao diện đọc.
+
+**Phân trang** hiển thị một trang ở giữa màn hình. **Cuộn** cho phép đọc theo chiều dọc và cuộn tiếp ở cuối chương để sang chương sau. **Sách 3D** hiển thị hai trang trên màn hình rộng. Chạm vào mép trái hoặc phải để lật trang, chạm giữa sách để hiện thanh công cụ và chọn **Về thư viện** để trở lại kệ. Trên máy tính, dùng phím mũi tên, Page Up, Page Down hoặc Space để lật trang và Esc để hiện hoặc ẩn thanh công cụ.
+
+**Mục lục** đưa bạn tới chương đã chọn. **Tìm trong sách** hỗ trợ từ khóa tiếng Việt không dấu.
 
 Bôi chọn một đoạn để tô một trong năm màu, gạch chân, ghi chú hoặc sao chép. Bấm biểu tượng đánh dấu ở thanh trên để lưu vị trí đầu trang. Mở **Dấu đọc** và chọn một mục để nhảy về đoạn đã lưu, kể cả khi đổi cỡ chữ. Bạn cũng có thể sửa ghi chú hoặc xóa dấu ngay trong danh sách.
 

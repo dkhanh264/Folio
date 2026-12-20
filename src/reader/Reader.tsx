@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { isAndroid, useAndroidBack } from '../useAndroidBack'
+import { BookCover, type ShelfSelection } from '../BookCover'
 import {
   View,
   type Relocation,
@@ -23,13 +24,7 @@ import {
   SlidersIcon,
   TypeIcon,
 } from '../components/Icons'
-import {
-  errorKey,
-  libraryApi,
-  readerApi,
-  speechApi,
-  type VoicePack,
-} from '../ipc'
+import { errorKey, readerApi, speechApi, type VoicePack } from '../ipc'
 import type {
   ReaderBook,
   ReaderSettings,
@@ -43,7 +38,12 @@ import {
   type NoteEditorDraft,
 } from './AnnotationControls'
 import { bookmarkOnPage, bookmarkPage, type BookmarkPage } from './annotations'
-import { applyAppearance, defaultSettings, palette } from './appearance'
+import {
+  applyAppearance,
+  defaultSettings,
+  isPhoneLandscape,
+  palette,
+} from './appearance'
 import {
   Book3DView,
   type Book3DController,
@@ -51,6 +51,12 @@ import {
 } from './Book3DView'
 import { locateAnchorInDocument, normalizeSyncText } from './book3dRenderer'
 import { loadEpub } from './epubLoader'
+import {
+  advancesCover,
+  coverPosition,
+  needsFrontPage,
+  type OpeningTarget,
+} from './coverPosition'
 import { NarrationPlayer, NarrationSettings } from './NarrationControls'
 import {
   defaultNarrationOptions,
@@ -69,7 +75,8 @@ type ReaderViewMode = '3d' | 'text'
 const VIEW_MODE_KEY = 'folio/reader-view-mode'
 
 function readSavedViewMode(): ReaderViewMode {
-  const fallback = isAndroid ? 'text' : '3d'
+  const fallback =
+    isAndroid || window.innerWidth < 768 || isPhoneLandscape() ? 'text' : '3d'
   try {
     const saved = localStorage.getItem(VIEW_MODE_KEY)
     return saved === 'text' || saved === '3d' ? saved : fallback
@@ -92,7 +99,6 @@ interface SharedPosition {
   snippet: string
   charOffsetInSection: number | null
   from3D: boolean
-  fromText: boolean
 }
 
 const emptySharedPosition: SharedPosition = {
@@ -103,7 +109,6 @@ const emptySharedPosition: SharedPosition = {
   snippet: '',
   charOffsetInSection: null,
   from3D: false,
-  fromText: false,
 }
 
 interface ReaderLocation {
@@ -155,16 +160,28 @@ function keyAction(event: KeyboardEvent, view: View) {
 }
 
 export function Reader({
-  id,
-  title,
+  selection: shelf,
   onBack,
+  onReady,
+  opening,
+  cover,
 }: {
-  id: string
-  title: string
+  selection: Pick<ShelfSelection, 'book' | 'aspect'>
   onBack: () => void
+  onReady: (ready: OpeningTarget) => void
+  opening: boolean
+  cover: Promise<string | null>
 }) {
+  const { id, title } = shelf.book
   const { t } = useTranslation()
   const target = useRef<HTMLDivElement>(null)
+  const front = useRef<HTMLButtonElement>(null)
+  const swipeStart = useRef<{ x: number; y: number } | null>(null)
+  const [frontPage, setFrontPage] = useState(false)
+  const frontPageRef = useRef(false)
+  frontPageRef.current = frontPage
+  const [frontLeaving, setFrontLeaving] = useState(false)
+  const frontLeaveTimer = useRef<number | null>(null)
   const viewRef = useRef<View | null>(null)
   const book3dRef = useRef<Book3DController | null>(null)
   const darkMedia = useMemo(
@@ -209,7 +226,122 @@ export function Reader({
   const [markers, setMarkers] = useState<number[]>([])
   const [toc, setToc] = useState<TocItem[]>([])
   const [panel, setPanel] = useState<Panel | null>(null)
-  const [chrome, setChrome] = useState(true)
+  const [renderedPanel, setRenderedPanel] = useState<Panel | null>(null)
+  const panelTimer = useRef<number | null>(null)
+  const toolbarRef = useRef<HTMLElement>(null)
+  const revealRef = useRef<HTMLButtonElement>(null)
+  const footerRef = useRef<HTMLElement>(null)
+  const panelRef = useRef<HTMLElement>(null)
+  const [chrome, setChrome] = useState(false)
+  const toggleControls = useCallback(() => {
+    setChrome((visible) => !visible)
+    setPanel(null)
+  }, [])
+  const dismissFrontPage = useCallback(() => {
+    if (!frontPageRef.current) return
+    if (!preferences.current.animate) {
+      setFrontLeaving(false)
+      setFrontPage(false)
+      return
+    }
+    setFrontLeaving(true)
+    if (frontLeaveTimer.current !== null)
+      window.clearTimeout(frontLeaveTimer.current)
+    frontLeaveTimer.current = window.setTimeout(() => {
+      frontLeaveTimer.current = null
+      setFrontLeaving(false)
+      setFrontPage(false)
+    }, 280)
+  }, [])
+  useEffect(() => {
+    if (panel) {
+      if (panelTimer.current !== null) {
+        window.clearTimeout(panelTimer.current)
+        panelTimer.current = null
+      }
+      setRenderedPanel(panel)
+      return
+    }
+    if (!renderedPanel) return
+    if (!preferences.current.animate) {
+      setRenderedPanel(null)
+      return
+    }
+    panelTimer.current = window.setTimeout(() => {
+      panelTimer.current = null
+      setRenderedPanel(null)
+    }, 280)
+    return () => {
+      if (panelTimer.current !== null) {
+        window.clearTimeout(panelTimer.current)
+        panelTimer.current = null
+      }
+    }
+  }, [panel, renderedPanel])
+  useEffect(() => {
+    return () => {
+      if (frontLeaveTimer.current !== null)
+        window.clearTimeout(frontLeaveTimer.current)
+      if (panelTimer.current !== null) window.clearTimeout(panelTimer.current)
+    }
+  }, [])
+
+  const bound = viewMode === '3d' && book3dSnapshot?.state.closed
+  useEffect(() => {
+    if (problem) setChrome(true)
+    if (!opening) return
+    if (problem) onReady('flat')
+    else if (!ready) onReady(false)
+    else if (bound) onReady('bound')
+    else if (reader) {
+      // Let the iframe finish sizing its image before measuring the destination.
+      const frame = requestAnimationFrame(() => {
+        const page = front.current?.querySelector('.book-cover')
+        onReady(
+          page?.getBoundingClientRect() ?? coverPosition(reader) ?? 'flat',
+        )
+      })
+      return () => cancelAnimationFrame(frame)
+    } else onReady('pages')
+  }, [
+    onReady,
+    problem,
+    ready,
+    bound,
+    opening,
+    reader,
+    settings.flow,
+    frontPage,
+  ])
+
+  useEffect(() => {
+    const page = front.current
+    if (!page || !frontPage || settings.flow !== 'scrolled') return
+    // Consume the first wheel movement on the jacket so the same event
+    // cannot scroll the saved passage past its first visible line.
+    const wheel = (event: WheelEvent) => {
+      if (
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.deltaY <= Math.abs(event.deltaX)
+      )
+        return
+      event.preventDefault()
+      dismissFrontPage()
+    }
+    page.addEventListener('wheel', wheel, { passive: false })
+    return () => page.removeEventListener('wheel', wheel)
+  }, [dismissFrontPage, frontPage, settings.flow])
+
+  useEffect(() => {
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || noteDraft) return
+      if (panel) setPanel(null)
+      else toggleControls()
+    }
+    window.addEventListener('keydown', escape)
+    return () => window.removeEventListener('keydown', escape)
+  }, [noteDraft, panel, toggleControls])
   const [closing, setClosing] = useState(false)
   const [seek, setSeek] = useState<number | null>(null)
   const seekTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -303,6 +435,7 @@ export function Reader({
   const switchViewMode = useCallback(
     (nextMode: ReaderViewMode) => {
       if (nextMode === viewMode) return
+      setFrontPage(false)
       if (nextMode === '3d') {
         narrator.current?.stop()
         clearSelection()
@@ -353,7 +486,7 @@ export function Reader({
       const [descriptor, saved, coverUrl] = await Promise.all([
         readerApi.open(id),
         readerApi.settings(),
-        libraryApi.cover(id).catch(() => null),
+        cover,
       ])
       if (signal.aborted) return
       loadedBook = await loadEpub(id, descriptor)
@@ -383,7 +516,7 @@ export function Reader({
         loadedBook?.destroy()
       })
     }
-  }, [id])
+  }, [cover, id])
 
   // Mount foliate-js View only when `viewMode === 'text'`.
   useEffect(() => {
@@ -440,7 +573,6 @@ export function Reader({
           snippet: normalizeSyncText(detail.range?.toString() ?? ''),
           charOffsetInSection: null,
           from3D: false,
-          fromText: true,
         }
         if (detail.cfi) {
           positionWriter.schedule({
@@ -457,9 +589,21 @@ export function Reader({
 
     const changePage = (event: KeyboardEvent) => {
       if (!view) return
+      if (event.key === 'Escape' && event.currentTarget !== window) {
+        toggleControls()
+        return
+      }
       const action = keyAction(event, view)
       if (action) {
         event.preventDefault()
+        if (front.current) {
+          if (
+            ['ArrowRight', 'ArrowDown', 'PageDown', ' '].includes(event.key) &&
+            !event.shiftKey
+          )
+            dismissFrontPage()
+          return
+        }
         clearSelection()
         void action().catch(() => setProblem('reader.failed'))
       }
@@ -479,7 +623,13 @@ export function Reader({
         (event) => {
           if (!view) return
           const detail = (event as CustomEvent<Relocation>).detail
-          syncFromRelocation(view, detail, positioned)
+          // A toolbar, layout or window resize reflows the visible range.
+          // Keep the last reading anchor until the user actually navigates.
+          syncFromRelocation(
+            view,
+            detail,
+            positioned && detail.reason !== 'anchor',
+          )
         },
         { signal },
       )
@@ -487,6 +637,18 @@ export function Reader({
         'load',
         (event) => {
           const { doc, index } = (event as CustomEvent<SectionLoad>).detail
+          // Limit cover styling to image-only title pages. Leave illustrated
+          // chapters, their captions and the publisher's other layouts intact.
+          if (
+            index === 0 &&
+            doc.body.querySelectorAll('img, svg').length === 1 &&
+            !(doc.body.innerText ?? doc.body.textContent)?.trim()
+          ) {
+            doc.body.setAttribute('data-folio-cover', '')
+            doc.body
+              .querySelector('svg')
+              ?.setAttribute('preserveAspectRatio', 'xMidYMid meet')
+          }
           if (view) observeSelection(doc, index, view, signal)
           if (!doc.documentElement.lang && descriptor.language)
             doc.documentElement.lang = descriptor.language
@@ -496,11 +658,20 @@ export function Reader({
             'pointerdown',
             (pointer) => {
               touch =
-                pointer.pointerType === 'touch'
-                  ? { x: pointer.clientX, y: pointer.clientY }
+                pointer.isPrimary && pointer.button === 0
+                  ? { x: pointer.screenX, y: pointer.screenY }
                   : null
             },
             { signal },
+          )
+          // The iframe follows the finger during a swipe. Its clientX alone
+          // can make a drag look like a tap on the same piece of text.
+          doc.addEventListener(
+            'touchmove',
+            () => {
+              touch = null
+            },
+            { signal, passive: true },
           )
           doc.addEventListener(
             'pointercancel',
@@ -519,27 +690,28 @@ export function Reader({
                 editable(pointer.target) ||
                 !doc.getSelection()?.isCollapsed ||
                 Math.hypot(
-                  start.x - pointer.clientX,
-                  start.y - pointer.clientY,
+                  start.x - pointer.screenX,
+                  start.y - pointer.screenY,
                 ) > 12
               )
                 return
-              const width = doc.defaultView?.innerWidth ?? 0
+              // Foliate's iframe can span an entire chapter. Use the visible spread.
+              const width = view?.renderer?.size ?? host.clientWidth
+              const x = pointer.clientX % width
               if (
                 preferences.current.flow === 'paginated' &&
                 width &&
-                pointer.clientX < width * 0.18
+                x < width * 0.18
               ) {
                 void view?.goLeft().catch(() => setProblem('reader.failed'))
               } else if (
                 preferences.current.flow === 'paginated' &&
                 width &&
-                pointer.clientX > width * 0.82
+                x > width * 0.82
               ) {
                 void view?.goRight().catch(() => setProblem('reader.failed'))
               } else {
-                setChrome((visible) => !visible)
-                setPanel(null)
+                toggleControls()
               }
             },
             { signal },
@@ -588,8 +760,17 @@ export function Reader({
       }
       if (!view.lastLocation) throw new Error('No renderable EPUB location')
       if (signal.aborted) return
+      // Keep the saved page mounted behind a single cover. Advancing from
+      // it reveals the saved range without turning past it or resetting it.
+      const showFront = needsFrontPage(
+        initialTarget.from3D,
+        !!view.renderer
+          ?.getContents()[0]
+          ?.doc.body.hasAttribute('data-folio-cover'),
+      )
+      setFrontPage(showFront)
       positioned = true
-      syncFromRelocation(view, view.lastLocation, true)
+      syncFromRelocation(view, view.lastLocation, !showFront || !savedPosition)
       setMarkers(
         view
           .getSectionFractions()
@@ -617,8 +798,10 @@ export function Reader({
     bookSession,
     clearSelection,
     darkMedia,
+    dismissFrontPage,
     observeSelection,
     positionWriter,
+    toggleControls,
     viewMode,
   ])
 
@@ -691,7 +874,6 @@ export function Reader({
         snippet: snapshot.snippet,
         charOffsetInSection: snapshot.charOffsetInSection,
         from3D: true,
-        fromText: false,
       }
       if (cfi && cfi.startsWith('epubcfi(') && cfi.endsWith(')')) {
         positionWriter.schedule({
@@ -713,6 +895,7 @@ export function Reader({
   )
 
   function navigate(navigation: (view: View) => Promise<unknown>) {
+    dismissFrontPage()
     clearSelection()
     if (viewRef.current)
       void navigation(viewRef.current).catch(() => setProblem('reader.failed'))
@@ -825,167 +1008,188 @@ export function Reader({
     activeBookmark ? 'reader.removeBookmark' : 'reader.addBookmark',
   )
   const panelName =
-    panel === 'narration'
+    renderedPanel === 'narration'
       ? t('speech.options')
-      : panel
-        ? t(`reader.${panel}`)
+      : renderedPanel
+        ? t(`reader.${renderedPanel}`)
         : ''
+  const showFooter =
+    chrome && ready && (viewMode === 'text' || !book3dState?.closed)
+  useEffect(() => {
+    if (toolbarRef.current) toolbarRef.current.inert = !chrome
+    if (revealRef.current) revealRef.current.inert = chrome
+    if (footerRef.current) footerRef.current.inert = !showFooter
+    if (panelRef.current) panelRef.current.inert = !panel
+  }, [chrome, panel, renderedPanel, showFooter])
   return (
     <main
       className="reader-shell"
       data-reader-theme={settings.theme}
+      data-animate={settings.animate}
+      data-chrome={chrome}
+      data-narration={speech.status !== 'idle'}
       style={{ backgroundColor: colors.paper, color: colors.ink }}
     >
-      {chrome ? (
-        <header className="reader-toolbar">
+      <header
+        ref={toolbarRef}
+        className="reader-toolbar"
+        data-visible={chrome}
+        aria-hidden={!chrome}
+      >
+        <button
+          type="button"
+          className="button ghost reader-back"
+          onClick={() => void back()}
+          disabled={closing}
+        >
+          <ChevronLeftIcon size={17} />
+          <span>{t('reader.back')}</span>
+        </button>
+        <h1 className="reader-title">{title}</h1>
+        <nav className="reader-tools" aria-label={t('reader.controls')}>
           <button
             type="button"
-            className="button ghost reader-back"
-            onClick={() => void back()}
-            disabled={closing}
+            className="icon-button reader-tool-btn"
+            disabled={!bookSession}
+            aria-pressed={viewMode === '3d'}
+            aria-label={
+              viewMode === '3d' ? t('reader.textView') : t('reader.book3d')
+            }
+            title={
+              viewMode === '3d' ? t('reader.textView') : t('reader.book3d')
+            }
+            onClick={() => switchViewMode(viewMode === '3d' ? 'text' : '3d')}
           >
-            <ChevronLeftIcon size={17} />
-            <span>{t('reader.back')}</span>
+            <Book3dIcon size={17} />
           </button>
-          <h1 className="reader-title">{title}</h1>
-          <nav className="reader-tools" aria-label={t('reader.controls')}>
+          {(
+            [
+              ['contents', <ListIcon size={17} />],
+              ['search', <SearchIcon size={17} />],
+              ['annotations', <AnnotationsIcon size={17} />],
+              ['appearance', <TypeIcon size={17} />],
+            ] as const
+          ).map(([name, icon]) => (
             <button
               type="button"
               className="icon-button reader-tool-btn"
-              disabled={!bookSession}
-              aria-pressed={viewMode === '3d'}
-              aria-label={
-                viewMode === '3d' ? t('reader.textView') : t('reader.book3d')
-              }
-              title={
-                viewMode === '3d' ? t('reader.textView') : t('reader.book3d')
-              }
-              onClick={() => switchViewMode(viewMode === '3d' ? 'text' : '3d')}
-            >
-              <Book3dIcon size={17} />
-            </button>
-            {(
-              [
-                ['contents', <ListIcon size={17} />],
-                ['search', <SearchIcon size={17} />],
-                ['annotations', <AnnotationsIcon size={17} />],
-                ['appearance', <TypeIcon size={17} />],
-              ] as const
-            ).map(([name, icon]) => (
-              <button
-                type="button"
-                className="icon-button reader-tool-btn"
-                key={name}
-                disabled={!ready}
-                aria-expanded={panel === name}
-                aria-label={t(`reader.${name}`)}
-                title={t(`reader.${name}`)}
-                onClick={() => {
-                  if (name === 'search' && viewMode === '3d') {
-                    pendingTextActionRef.current = 'search'
-                    switchViewMode('text')
-                    return
-                  }
-                  setPanel(panel === name ? null : name)
-                }}
-              >
-                {icon}
-              </button>
-            ))}
-            <button
-              type="button"
-              className="icon-button reader-tool-btn reader-read-aloud"
+              key={name}
               disabled={!ready}
-              aria-label={t('speech.readAloud')}
-              title={t('speech.readAloud')}
+              aria-expanded={panel === name}
+              aria-label={t(`reader.${name}`)}
+              title={t(`reader.${name}`)}
               onClick={() => {
-                if (viewMode === '3d') {
-                  pendingTextActionRef.current = 'narration'
+                if (name === 'search' && viewMode === '3d') {
+                  pendingTextActionRef.current = 'search'
                   switchViewMode('text')
                   return
                 }
-                if (speech.status === 'idle') void narrator.current?.start()
-                else if (speech.status !== 'loading')
-                  setPanel(panel === 'narration' ? null : 'narration')
+                setPanel(panel === name ? null : name)
               }}
-              aria-expanded={panel === 'narration'}
             >
-              <HeadphonesIcon size={17} />
+              {icon}
             </button>
-            <button
-              type="button"
-              className="icon-button reader-tool-btn"
-              disabled={!ready}
-              aria-expanded={panel === 'narration'}
-              aria-label={t('speech.voice')}
-              title={t('speech.voice')}
-              onClick={() => {
-                if (viewMode === '3d') {
-                  switchViewMode('text')
-                  setPanel('narration')
-                  return
-                }
+          ))}
+          <button
+            type="button"
+            className="icon-button reader-tool-btn reader-read-aloud"
+            disabled={!ready}
+            aria-label={t('speech.readAloud')}
+            title={t('speech.readAloud')}
+            onClick={() => {
+              dismissFrontPage()
+              if (viewMode === '3d') {
+                pendingTextActionRef.current = 'narration'
+                switchViewMode('text')
+                return
+              }
+              if (speech.status === 'idle') void narrator.current?.start()
+              else if (speech.status !== 'loading')
                 setPanel(panel === 'narration' ? null : 'narration')
-              }}
-            >
-              <SlidersIcon size={17} />
-            </button>
+            }}
+            aria-expanded={panel === 'narration'}
+          >
+            <HeadphonesIcon size={17} />
+          </button>
+          <button
+            type="button"
+            className="icon-button reader-tool-btn"
+            disabled={!ready}
+            aria-expanded={panel === 'narration'}
+            aria-label={t('speech.voice')}
+            title={t('speech.voice')}
+            onClick={() => {
+              if (viewMode === '3d') {
+                switchViewMode('text')
+                setPanel('narration')
+                return
+              }
+              setPanel(panel === 'narration' ? null : 'narration')
+            }}
+          >
+            <SlidersIcon size={17} />
+          </button>
+          <button
+            type="button"
+            className="icon-button reader-tool-btn reader-bookmark"
+            disabled={
+              viewMode === '3d'
+                ? !ready || Boolean(book3dState?.closed)
+                : frontPage ||
+                  !ready ||
+                  !page ||
+                  !annotations.loaded ||
+                  annotations.busy
+            }
+            aria-pressed={activeBookmark}
+            aria-label={bookmarkLabel}
+            title={bookmarkLabel}
+            onClick={() => {
+              if (viewMode === '3d') {
+                book3dRef.current?.toggleBookmark()
+                return
+              }
+              if (bookmark) void annotations.remove(bookmark.id)
+              else if (page)
+                void annotations.save({
+                  kind: 'bookmark',
+                  cfi: page.cfi,
+                  text: page.text,
+                  note: null,
+                  color: null,
+                })
+            }}
+          >
+            <BookmarkIcon size={17} filled={activeBookmark} />
+          </button>
+          {ready && (
             <button
               type="button"
-              className="icon-button reader-tool-btn reader-bookmark"
-              disabled={
-                viewMode === '3d'
-                  ? !ready || Boolean(book3dState?.closed)
-                  : !ready || !page || !annotations.loaded || annotations.busy
-              }
-              aria-pressed={activeBookmark}
-              aria-label={bookmarkLabel}
-              title={bookmarkLabel}
+              className="icon-button reader-tool-btn"
+              aria-label={t('reader.hideControls')}
+              title={t('reader.hideControls')}
               onClick={() => {
-                if (viewMode === '3d') {
-                  book3dRef.current?.toggleBookmark()
-                  return
-                }
-                if (bookmark) void annotations.remove(bookmark.id)
-                else if (page)
-                  void annotations.save({
-                    kind: 'bookmark',
-                    cfi: page.cfi,
-                    text: page.text,
-                    note: null,
-                    color: null,
-                  })
+                setPanel(null)
+                setChrome(false)
               }}
             >
-              <BookmarkIcon size={17} filled={activeBookmark} />
+              <ControlsIcon size={17} />
             </button>
-            {viewMode === '3d' && (
-              <button
-                type="button"
-                className="icon-button reader-tool-btn"
-                aria-label={t('reader.hideControls')}
-                title={t('reader.hideControls')}
-                onClick={() => {
-                  setPanel(null)
-                  setChrome(false)
-                }}
-              >
-                <ControlsIcon size={17} />
-              </button>
-            )}
-          </nav>
-        </header>
-      ) : (
-        <button
-          className="icon-button reader-reveal"
-          type="button"
-          aria-label={t('reader.showControls')}
-          title={t('reader.showControls')}
-          onClick={() => setChrome(true)}
-        >
-          <ControlsIcon size={17} />
-        </button>
-      )}
+          )}
+        </nav>
+      </header>
+      <button
+        ref={revealRef}
+        className="icon-button reader-reveal"
+        data-visible={!chrome}
+        aria-hidden={chrome}
+        type="button"
+        aria-label={t('reader.showControls')}
+        title={t('reader.showControls')}
+        onClick={() => setChrome(true)}
+      >
+        <ControlsIcon size={17} />
+      </button>
 
       {warning && (
         <p className="reader-warning" role="alert">
@@ -1005,8 +1209,20 @@ export function Reader({
       )}
 
       <div className="reader-body">
-        {panel && (
-          <aside className="reader-panel" aria-label={panelName}>
+        <div
+          className="reader-panel-backdrop"
+          data-open={Boolean(panel)}
+          aria-hidden="true"
+          onClick={() => setPanel(null)}
+        />
+        {renderedPanel && (
+          <aside
+            ref={panelRef}
+            className="reader-panel"
+            data-open={Boolean(panel)}
+            aria-label={panelName}
+            aria-hidden={!panel}
+          >
             <div className="reader-panel-header">
               <h2>{panelName}</h2>
               <button
@@ -1020,7 +1236,7 @@ export function Reader({
               </button>
             </div>
             <div className="reader-panel-body">
-              {panel === 'contents' &&
+              {renderedPanel === 'contents' &&
                 (toc.length ? (
                   <ContentsList
                     entries={toc}
@@ -1030,7 +1246,7 @@ export function Reader({
                 ) : (
                   <p className="muted">{t('reader.emptyToc')}</p>
                 ))}
-              {panel === 'appearance' && (
+              {renderedPanel === 'appearance' && (
                 <ReaderSettingsPanel
                   settings={settings}
                   viewMode={viewMode}
@@ -1042,7 +1258,7 @@ export function Reader({
                   }}
                 />
               )}
-              {panel === 'narration' && (
+              {renderedPanel === 'narration' && (
                 <NarrationSettings
                   library={voiceLibrary}
                   downloadBusy={downloadBusy}
@@ -1076,7 +1292,7 @@ export function Reader({
                   active={speech.sentence !== null}
                 />
               )}
-              {panel === 'annotations' && (
+              {renderedPanel === 'annotations' && (
                 <>
                   {viewMode === '3d' && book3dState && (
                     <section className="book3d-ribbon-marks">
@@ -1140,7 +1356,7 @@ export function Reader({
                   )}
                 </>
               )}
-              {panel === 'search' && (
+              {renderedPanel === 'search' && (
                 <>
                   <form
                     className="reader-search"
@@ -1200,6 +1416,7 @@ export function Reader({
         <div className="reader-stage">
           {viewMode === '3d' && bookSession ? (
             <Book3DView
+              opening={opening}
               id={id}
               title={bookSession.descriptor.title || title}
               book={bookSession.book}
@@ -1213,16 +1430,99 @@ export function Reader({
                 sectionIndex: sharedPositionRef.current.sectionIndex,
                 sectionFraction: sharedPositionRef.current.sectionFraction,
                 snippet: sharedPositionRef.current.snippet,
-                fromText: sharedPositionRef.current.fromText,
               }}
               chrome={chrome}
               controllerRef={book3dRef}
               onStateChange={handleBook3DStateChange}
               onReadyChange={setBook3dReady}
+              onCenterTap={toggleControls}
               onError={handleBook3DError}
             />
           ) : (
-            <div className="reader-page" ref={target} />
+            <div className="reader-page" ref={target} aria-hidden={frontPage} />
+          )}
+          {frontPage && bookSession && (
+            <button
+              ref={front}
+              type="button"
+              className="reader-front-page"
+              data-flow={settings.flow}
+              data-leaving={frontLeaving}
+              aria-label={t('reader.open', { title })}
+              style={{
+                backgroundColor: colors.paper,
+                // Match the paginator's outer margin and inner image inset.
+                paddingBlock:
+                  settings.flow === 'scrolled'
+                    ? settings.margin
+                    : 2 * settings.margin,
+              }}
+              onAnimationEnd={(event) => {
+                if (frontLeaving && event.target === event.currentTarget) {
+                  if (frontLeaveTimer.current !== null) {
+                    window.clearTimeout(frontLeaveTimer.current)
+                    frontLeaveTimer.current = null
+                  }
+                  setFrontLeaving(false)
+                  setFrontPage(false)
+                }
+              }}
+              onPointerDown={(event) => {
+                if (!event.isPrimary) return
+                event.currentTarget.setPointerCapture(event.pointerId)
+                swipeStart.current = { x: event.clientX, y: event.clientY }
+              }}
+              onPointerCancel={() => {
+                swipeStart.current = null
+              }}
+              onPointerUp={(event) => {
+                const start = swipeStart.current
+                if (
+                  event.isPrimary &&
+                  start &&
+                  advancesCover(
+                    settings.flow,
+                    event.clientX - start.x,
+                    event.clientY - start.y,
+                  )
+                )
+                  dismissFrontPage()
+              }}
+              onClick={(event) => {
+                const start = swipeStart.current
+                swipeStart.current = null
+                const rect = event.currentTarget
+                  .querySelector('.reader-front-column')!
+                  .getBoundingClientRect()
+                if (
+                  start &&
+                  Math.hypot(
+                    event.clientX - start.x,
+                    event.clientY - start.y,
+                  ) >= 12
+                )
+                  return
+                const x = (event.clientX - rect.left) / rect.width
+                if (
+                  !event.detail ||
+                  (settings.flow === 'paginated' && x > 0.82)
+                )
+                  dismissFrontPage()
+                else if (settings.flow === 'scrolled' || x >= 0.18)
+                  toggleControls()
+              }}
+            >
+              <span className="reader-front-column">
+                <span
+                  style={{
+                    aspectRatio: shelf.aspect,
+                    width: `min(100%, ${100 * shelf.aspect}cqh)`,
+                  }}
+                >
+                  <BookCover book={shelf.book} source={bookSession.coverUrl} />
+                </span>
+              </span>
+            </button>
           )}
           {speech.error && (
             <div className="reader-annotation-feedback" role="alert">
@@ -1325,98 +1625,102 @@ export function Reader({
         />
       )}
 
-      {chrome && ready && (viewMode === 'text' || !book3dState?.closed) && (
-        <footer className="reader-footer">
-          <button
-            type="button"
-            className="icon-button reader-arrow"
-            disabled={viewMode === '3d' && !book3dState?.canPrev}
-            aria-label={t('reader.prev')}
-            title={t('reader.prev')}
-            onClick={() => {
-              if (viewMode === '3d') book3dRef.current?.prev()
-              else navigate((view) => view.prev())
-            }}
-          >
-            <ChevronLeftIcon size={17} />
-          </button>
-          <div className="reader-progress">
-            {viewMode === 'text' && (
-              <div className="reader-ticks" aria-hidden="true">
-                {markers.map(
-                  (value, index) =>
-                    index % markerInterval === 0 && (
-                      <i key={index} style={{ left: `${value * 100}%` }} />
-                    ),
-                )}
-              </div>
-            )}
-            <input
-              type="range"
-              min="0"
-              max="1"
-              step="0.001"
-              value={progress}
-              onChange={(event) => moveProgress(event.target.valueAsNumber)}
-              aria-label={t('reader.seek')}
-              aria-valuetext={t('reader.percent', {
-                percent: Math.round(progress * 100),
-              })}
-            />
-            <div className="reader-caption">
-              <span>
-                {viewMode === '3d'
-                  ? book3dSnapshot?.chapterLabel ||
-                    (book3dSnapshot &&
-                      t('reader.section', {
-                        current: book3dSnapshot.sectionIndex + 1,
-                        total: book3dSnapshot.sectionTotal,
-                      }))
-                  : location?.chapter?.label ||
-                    (location?.section &&
-                      t('reader.section', {
-                        current: location.section.current + 1,
-                        total: location.section.total,
-                      }))}
-              </span>
-              <div className="reader-caption-meta">
-                {viewMode === '3d' && book3dState && (
+      <footer
+        ref={footerRef}
+        className="reader-footer"
+        data-visible={showFooter}
+        aria-hidden={!showFooter}
+      >
+        <button
+          type="button"
+          className="icon-button reader-arrow"
+          disabled={frontPage || (viewMode === '3d' && !book3dState?.canPrev)}
+          aria-label={t('reader.prev')}
+          title={t('reader.prev')}
+          onClick={() => {
+            if (viewMode === '3d') book3dRef.current?.prev()
+            else navigate((view) => view.prev())
+          }}
+        >
+          <ChevronLeftIcon size={17} />
+        </button>
+        <div className="reader-progress">
+          {viewMode === 'text' && (
+            <div className="reader-ticks" aria-hidden="true">
+              {markers.map(
+                (value, index) =>
+                  index % markerInterval === 0 && (
+                    <i key={index} style={{ left: `${value * 100}%` }} />
+                  ),
+              )}
+            </div>
+          )}
+          <input
+            type="range"
+            min="0"
+            max="1"
+            step="0.001"
+            value={progress}
+            onChange={(event) => moveProgress(event.target.valueAsNumber)}
+            aria-label={t('reader.seek')}
+            aria-valuetext={t('reader.percent', {
+              percent: Math.round(progress * 100),
+            })}
+          />
+          <div className="reader-caption">
+            <span>
+              {viewMode === '3d'
+                ? book3dSnapshot?.chapterLabel ||
+                  (book3dSnapshot &&
+                    t('reader.section', {
+                      current: book3dSnapshot.sectionIndex + 1,
+                      total: book3dSnapshot.sectionTotal,
+                    }))
+                : location?.chapter?.label ||
+                  (location?.section &&
+                    t('reader.section', {
+                      current: location.section.current + 1,
+                      total: location.section.total,
+                    }))}
+            </span>
+            <div className="reader-caption-meta">
+              {viewMode === '3d' && book3dState && (
+                <span>
+                  {t('reader.pageCounter', {
+                    range: book3dPageRange,
+                    total: book3dState.count,
+                  })}
+                </span>
+              )}
+              {viewMode === 'text' &&
+                typeof location?.pagesRemaining === 'number' && (
                   <span>
-                    {t('reader.pageCounter', {
-                      range: book3dPageRange,
-                      total: book3dState.count,
+                    {t('reader.remaining', {
+                      count: location.pagesRemaining,
                     })}
                   </span>
                 )}
-                {viewMode === 'text' &&
-                  typeof location?.pagesRemaining === 'number' && (
-                    <span>
-                      {t('reader.remaining', {
-                        count: location.pagesRemaining,
-                      })}
-                    </span>
-                  )}
-                <output>
-                  {t('reader.percent', { percent: Math.round(progress * 100) })}
-                </output>
-              </div>
+              <output>
+                {t('reader.percent', { percent: Math.round(progress * 100) })}
+              </output>
             </div>
           </div>
-          <button
-            type="button"
-            className="icon-button reader-arrow"
-            disabled={viewMode === '3d' && !book3dState?.canNext}
-            aria-label={t('reader.next')}
-            title={t('reader.next')}
-            onClick={() => {
-              if (viewMode === '3d') book3dRef.current?.next()
-              else navigate((view) => view.next())
-            }}
-          >
-            <ChevronRightIcon size={17} />
-          </button>
-        </footer>
-      )}
+        </div>
+        <button
+          type="button"
+          className="icon-button reader-arrow"
+          disabled={viewMode === '3d' && !book3dState?.canNext}
+          aria-label={t('reader.next')}
+          title={t('reader.next')}
+          onClick={() => {
+            if (viewMode === '3d') book3dRef.current?.next()
+            else if (frontPage) dismissFrontPage()
+            else navigate((view) => view.next())
+          }}
+        >
+          <ChevronRightIcon size={17} />
+        </button>
+      </footer>
       {speech.status !== 'idle' && (
         <NarrationPlayer
           state={speech}

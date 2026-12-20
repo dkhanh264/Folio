@@ -8,7 +8,9 @@ const resources = {
     translation: {
       reader: readerStrings.en,
       speech: speechStrings.en,
-      library: 'Library',
+      library: 'My bookshelf',
+      shelf: 'Bookshelf',
+      all: 'All',
       emptyTitle: 'Your library is empty',
       emptyDescription: 'Import an EPUB to start your library.',
       collections: 'Collections',
@@ -91,7 +93,9 @@ const resources = {
     translation: {
       reader: readerStrings.vi,
       speech: speechStrings.vi,
-      library: 'Thư viện',
+      library: 'Tủ sách của tôi',
+      shelf: 'Tủ sách',
+      all: 'Tất cả',
       emptyTitle: 'Thư viện chưa có sách',
       emptyDescription: 'Nhập một tệp EPUB để bắt đầu.',
       collections: 'Bộ sưu tập',

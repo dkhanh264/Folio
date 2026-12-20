@@ -44,6 +44,7 @@ interface Renderer extends HTMLElement {
     anchor?: ((doc: Document) => Range | Element | number | null) | number
   }): Promise<void>
   page?: number
+  readonly size?: number
   pages?: number
   atEnd?: boolean
   atStart?: boolean

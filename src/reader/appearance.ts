@@ -65,6 +65,12 @@ function fontCss(font: ReaderFont) {
   }
 }
 
+export function isPhoneLandscape() {
+  return matchMedia(
+    '(pointer: coarse) and (max-height: 540px) and (orientation: landscape)',
+  ).matches
+}
+
 export function applyAppearance(
   view: View,
   settings: ReaderSettings,
@@ -73,20 +79,28 @@ export function applyAppearance(
   const renderer = view.renderer
   if (!renderer?.setStyles) return
   const colors = palette(settings.theme, systemDark)
-  renderer.setAttribute('flow', settings.flow)
+  // Foliate parses the inline size as pixels, including in Scroll mode.
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize)
+  renderer.setAttribute('max-column-count', '1')
+  renderer.setAttribute('max-inline-size', `${41 * rem}px`)
   renderer.setAttribute('margin', `${settings.margin}px`)
   renderer.setAttribute('gap', '6%')
-  renderer.setAttribute('max-inline-size', '41rem')
-  renderer.setAttribute('max-column-count', '1')
-  renderer.toggleAttribute(
-    'animated',
-    settings.animate && !matchMedia('(prefers-reduced-motion: reduce)').matches,
-  )
+  renderer.toggleAttribute('animated', settings.animate)
 
   const customFont = settings.font !== 'original'
   renderer.setStyles(`${fontCss(settings.font)}
-    :root { font-size: ${settings.fontSize}px !important; color-scheme: ${colors.dark ? 'dark' : 'light'}; background: ${colors.paper} !important; }
+    :root {
+      font-size: ${settings.fontSize}px !important;
+      color-scheme: ${colors.dark ? 'dark' : 'light'};
+      background: ${colors.paper} !important;
+      scrollbar-width: thin;
+      scrollbar-color: ${colors.ink}38 transparent;
+    }
     body { font-size: 1rem !important; background: ${colors.paper} !important; }
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: ${colors.ink}30; border-radius: 9999px; border: 2px solid transparent; background-clip: content-box; }
+    ::-webkit-scrollbar-thumb:hover { background: ${colors.ink}50; background-clip: content-box; }
     :where(body, p, li, div, span, dd, dt, blockquote, h1, h2, h3, h4, h5, h6, em, strong) {
       color: ${colors.ink} !important;
       ${customFont ? `font-family: FolioReader, ${settings.font === 'inter' || settings.font === 'beVietnamPro' ? 'sans-serif' : 'serif'} !important;` : ''}
@@ -97,5 +111,22 @@ export function applyAppearance(
     }
     :where(p, li, dd, blockquote) { text-align: ${settings.justify ? 'justify' : 'start'} !important; }
     :where(a, a *) { color: ${colors.link} !important; }
+    body[data-folio-cover] {
+      display: flex !important;
+      height: ${settings.flow === 'paginated' ? '100vh' : 'var(--folio-scroll-height, auto)'} !important;
+      align-items: center !important;
+      justify-content: center !important;
+      padding: 0 !important;
+      box-sizing: border-box !important;
+    }
+    body[data-folio-cover] :is(div, p, figure, a) {
+      width: 100% !important; margin: 0 !important; padding: 0 !important;
+    }
+    body[data-folio-cover] :is(img, svg) {
+      display: block !important; width: 100% !important; height: auto !important;
+      margin: auto !important; object-fit: contain !important;
+    }
   `)
+  // Switch axes only after installing the new chapter styles.
+  renderer.setAttribute('flow', settings.flow)
 }

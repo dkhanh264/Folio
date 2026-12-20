@@ -22,17 +22,17 @@ import {
   type FolioState,
 } from '../folio/Folio.js'
 import type { ReaderSettings } from '../ipc.generated'
-import { defaultSettings } from './appearance'
+import { defaultSettings, isPhoneLandscape } from './appearance'
 import {
   extractEpubArtwork,
+  PAGE_WIDTH,
+  pageHeightForScreen,
   paginateEpub,
   type Book3DTargetPosition,
   type PaginatedBook,
 } from './book3dRenderer'
 
 const AUDIO_STORAGE_KEY = 'folio/book3d-audio'
-const SINGLE_STORAGE_KEY = 'folio/book3d-single'
-
 interface AudioPrefs {
   volume: number
   muted: boolean
@@ -87,25 +87,6 @@ function writeAudioPrefs(prefs: AudioPrefs) {
   }
 }
 
-function readSinglePref(): boolean {
-  try {
-    const saved = localStorage.getItem(SINGLE_STORAGE_KEY)
-    return saved === null
-      ? matchMedia('(max-width: 47.99rem)').matches
-      : saved === '1'
-  } catch {
-    return false
-  }
-}
-
-function writeSinglePref(single: boolean) {
-  try {
-    localStorage.setItem(SINGLE_STORAGE_KEY, single ? '1' : '0')
-  } catch {
-    // Ignore storage quota errors
-  }
-}
-
 function readBookBookmarks(bookId: string): number[] {
   try {
     const raw = localStorage.getItem(`folio/book3d-marks/${bookId}`)
@@ -137,6 +118,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 }
 
 export function Book3DView({
+  opening,
   id,
   title,
   book,
@@ -148,36 +130,77 @@ export function Book3DView({
   controllerRef,
   onStateChange,
   onReadyChange,
+  onCenterTap,
   onError,
 }: {
+  opening: boolean
   id: string
   title: string
   book: EPUB
   coverUrl: string | null
   settings: ReaderSettings
   isDark: boolean
-  initialPosition: Book3DTargetPosition & { fromText?: boolean | undefined }
+  initialPosition: Book3DTargetPosition
   chrome: boolean
   controllerRef: MutableRefObject<Book3DController | null>
   onStateChange: (snapshot: Book3DSnapshot) => void
   onReadyChange: (ready: boolean) => void
+  onCenterTap: () => void
   onError: (messageKey: string) => void
 }) {
   const { t } = useTranslation()
   const hostRef = useRef<HTMLDivElement>(null)
+  const barRef = useRef<HTMLDivElement>(null)
   const readerRef = useRef<FolioReader | null>(null)
   const paginatedRef = useRef<PaginatedBook | null>(null)
 
   const [building, setBuilding] = useState(true)
   const [folioState, setFolioState] = useState<FolioState | null>(null)
   const [audio, setAudio] = useState<AudioPrefs>(readAudioPrefs)
-  const [single, setSingle] = useState<boolean>(readSinglePref)
+  const [single, setSingle] = useState(false)
+  const singleRef = useRef(false)
+  const [pageHeight, setPageHeight] = useState(() =>
+    pageHeightForScreen(
+      window.innerWidth,
+      window.innerHeight,
+      isPhoneLandscape(),
+    ),
+  )
+  useEffect(() => {
+    let timer: number | undefined
+    const resize = () => {
+      clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        setPageHeight(
+          pageHeightForScreen(
+            window.innerWidth,
+            window.innerHeight,
+            isPhoneLandscape(),
+          ),
+        )
+      }, 200)
+    }
+    window.addEventListener('resize', resize)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('resize', resize)
+    }
+  }, [])
 
   const hasMountedOnceRef = useRef(false)
+  const openingRef = useRef(opening)
+  const pendingLift = useRef(false)
+  // The shelf relinquishes the closed book only after the canvas is ready.
+  // Toggling the overlay must never trigger another EPUB pagination.
+  useEffect(() => {
+    openingRef.current = opening
+    if (!opening && !building && pendingLift.current) {
+      pendingLift.current = false
+      readerRef.current?.open()
+    }
+  }, [opening, building])
   const closedStateRef = useRef(true)
-  const initialPosRef = useRef<
-    Book3DTargetPosition & { fromText?: boolean | undefined }
-  >(initialPosition)
+  const initialPosRef = useRef<Book3DTargetPosition>(initialPosition)
   const currentPosRef = useRef<Book3DTargetPosition>(initialPosition)
   const { theme, font, fontSize, lineHeight, margin, justify, animate } =
     settings
@@ -231,7 +254,6 @@ export function Book3DView({
         snippet: pageMeta?.snippet ?? '',
       }
       setFolioState(state)
-      writeBookBookmarks(id, state.bookmarks)
       onStateChangeRef.current({
         state,
         sectionIndex: pageMeta?.sectionIndex ?? 0,
@@ -246,7 +268,7 @@ export function Book3DView({
         fraction,
       })
     },
-    [book.sections.length, id, title],
+    [book.sections.length, title],
   )
 
   // Live-update animation setting without rebuilding pages.
@@ -267,15 +289,41 @@ export function Book3DView({
     onReadyChangeRef.current(false)
 
     const boot = async () => {
+      const waitFlightHeadStart = openingRef.current
+        ? new Promise<void>((resolve) => {
+            if (document.visibilityState === 'hidden') {
+              setTimeout(resolve, 0)
+              return
+            }
+            let done = false
+            let raf1 = 0
+            let raf2 = 0
+            const finish = () => {
+              if (done) return
+              done = true
+              clearTimeout(timer)
+              if (raf1) cancelAnimationFrame(raf1)
+              if (raf2) cancelAnimationFrame(raf2)
+              resolve()
+            }
+            const timer = setTimeout(finish, 40)
+            raf1 = requestAnimationFrame(() => {
+              raf2 = requestAnimationFrame(finish)
+            })
+          })
+        : Promise.resolve()
       const [paginated, artwork] = await Promise.all([
         paginateEpub(book, {
           title,
           settings: paginationSettings,
+          pageHeight,
           isDark,
+          smoothYield: openingRef.current,
           signal: lifetime.signal,
         }),
         extractEpubArtwork(book, coverUrl, title),
       ])
+      await waitFlightHeadStart
       if (cancelled || lifetime.signal.aborted) {
         paginated.dispose()
         return
@@ -288,20 +336,29 @@ export function Book3DView({
         : initialPosRef.current
       const startIndex = paginated.resolvePositionToPage(targetPos)
 
-      const startClosed = hasMountedOnceRef.current
-        ? closedStateRef.current
-        : !initialPosRef.current.fromText
+      const fromShelf =
+        openingRef.current &&
+        !hasMountedOnceRef.current &&
+        host.clientWidth >= 768 &&
+        !isPhoneLandscape() &&
+        !!artwork &&
+        animateRef.current
+      const startClosed =
+        fromShelf ||
+        (hasMountedOnceRef.current &&
+          closedStateRef.current &&
+          !pendingLift.current)
       const savedBookmarks = readBookBookmarks(id).filter(
         (n) => n < paginated.count,
       )
       const audioPrefs = readAudioPrefs()
-      const singleMode = readSinglePref()
-
       const mounted = await mountBook(host, {
         count: paginated.count,
         renderPage: (index) => paginated.renderPage(index),
         initial: startIndex,
-        single: singleMode,
+        single: singleRef.current || isPhoneLandscape(),
+        pageAspect: PAGE_WIDTH / pageHeight,
+        onCenterTap,
         startClosed,
         bookmarks: savedBookmarks,
         volume: audioPrefs.volume,
@@ -324,6 +381,7 @@ export function Book3DView({
       }
 
       hasMountedOnceRef.current = true
+      pendingLift.current = fromShelf
       localReader = mounted
       readerRef.current = mounted
       setBuilding(false)
@@ -347,7 +405,17 @@ export function Book3DView({
       localReader?.destroy()
       localPaginated?.dispose()
     }
-  }, [book, coverUrl, emitSnapshot, id, isDark, paginationSettings, title])
+  }, [
+    book,
+    coverUrl,
+    emitSnapshot,
+    id,
+    isDark,
+    onCenterTap,
+    pageHeight,
+    paginationSettings,
+    title,
+  ])
 
   const updateAudio = useCallback(
     (patch: { volume?: number; muted?: boolean }) => {
@@ -375,9 +443,21 @@ export function Book3DView({
   const toggleSingle = useCallback(() => {
     const next = !single
     setSingle(next)
-    writeSinglePref(next)
+    singleRef.current = next
     readerRef.current?.setSingle(next)
   }, [single])
+
+  // Reflow can temporarily reduce the page count. Only edit stored ribbon
+  // bookmarks in response to a user action, never in a resize snapshot.
+  const toggleBookmark = useCallback(
+    (pageIndex?: number) => {
+      const instance = readerRef.current
+      if (!instance) return
+      instance.toggleBookmark(pageIndex)
+      writeBookBookmarks(id, instance.state().bookmarks)
+    },
+    [id],
+  )
 
   useEffect(() => {
     controllerRef.current = {
@@ -404,9 +484,7 @@ export function Book3DView({
         await instance.goTo(pageIndex)
         if (instance.state().closed) instance.open()
       },
-      toggleBookmark: (pageIndex?: number) => {
-        readerRef.current?.toggleBookmark(pageIndex)
-      },
+      toggleBookmark,
       showCover: (side: CoverSide) => {
         readerRef.current?.showCover(side)
       },
@@ -414,7 +492,7 @@ export function Book3DView({
     return () => {
       controllerRef.current = null
     }
-  }, [controllerRef])
+  }, [controllerRef, toggleBookmark])
 
   // Keyboard shortcuts for 3D reading experience
   useEffect(() => {
@@ -455,18 +533,24 @@ export function Book3DView({
         case 'b':
         case 'B':
           if (!event.repeat && !instance.state().closed) {
-            instance.toggleBookmark()
+            toggleBookmark()
           }
           break
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [toggleMute])
+  }, [toggleBookmark, toggleMute])
 
   const closed = folioState?.closed ?? true
   const coverSide = folioState?.coverSide ?? 'front'
   const soundSilent = audio.muted || audio.volume <= 0
+
+  useEffect(() => {
+    const el = barRef.current
+    if (!el) return
+    el.inert = !chrome
+  }, [chrome, building, folioState])
 
   return (
     <div
@@ -485,8 +569,14 @@ export function Book3DView({
         </p>
       )}
 
-      {chrome && !building && folioState && (
-        <div className="book3d-bar">
+      {!building && folioState && (
+        <div
+          ref={barRef}
+          className="book3d-bar"
+          data-visible={chrome}
+          data-closed={closed}
+          aria-hidden={!chrome}
+        >
           {closed ? (
             <>
               <nav className="book3d-faces" aria-label={t('reader.appearance')}>
@@ -529,7 +619,7 @@ export function Book3DView({
 
               <button
                 type="button"
-                className="book3d-pill"
+                className="book3d-pill book3d-layout"
                 aria-pressed={single}
                 onClick={toggleSingle}
                 title={single ? t('reader.twoPages') : t('reader.singlePage')}
@@ -556,9 +646,7 @@ export function Book3DView({
                           type="button"
                           className="book3d-pill book3d-ribbon-btn"
                           aria-pressed={marked}
-                          onClick={() =>
-                            readerRef.current?.toggleBookmark(pageIdx)
-                          }
+                          onClick={() => toggleBookmark(pageIdx)}
                           title={t(
                             slot === 0
                               ? 'reader.bookmarkLeft'
@@ -578,9 +666,7 @@ export function Book3DView({
                   type="button"
                   className="book3d-pill book3d-ribbon-btn"
                   aria-pressed={folioState.bookmarks.includes(folioState.index)}
-                  onClick={() =>
-                    readerRef.current?.toggleBookmark(folioState.index)
-                  }
+                  onClick={() => toggleBookmark(folioState.index)}
                   title={t(
                     folioState.bookmarks.includes(folioState.index)
                       ? 'reader.removeBookmark'
