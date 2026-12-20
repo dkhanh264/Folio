@@ -3,7 +3,7 @@ function canvas(w,h){
   const c=document.createElement('canvas');c.width=w;c.height=h;return c;
 }
 function palette(image){
-  const g=canvas(24,32).getContext('2d');
+  const g=canvas(24,32).getContext('2d',{willReadFrequently:true});
   g.drawImage(image,0,0,24,32);
   const data=g.getImageData(0,0,24,32).data;
   let total=0,color=[0,0,0];
@@ -66,8 +66,6 @@ async function prepareCover(source,fit){
     g.fillStyle=color;g.fillRect(0,0,width,height);
     g.imageSmoothingQuality='high';
     g.drawImage(image,(width-w*scale)/2,(height-h*scale)/2,w*scale,h*scale);
-    // Reject a tainted source before replacing the displayed texture.
-    g.getImageData(0,0,1,1);
     return {canvas,color};
   }finally{
     if(temporary)URL.revokeObjectURL(temporary);
@@ -76,6 +74,7 @@ async function prepareCover(source,fit){
 export async function prepareBinding(source,fit){
   const art=source?.front?source:{front:source};
   const {canvas:front,color}=await prepareCover(art.front,fit);
+  await new Promise(resolve=>setTimeout(resolve,0));
   const back=art.back?(await prepareCover(art.back,fit)).canvas:bindingPanel(color,false);
   const spine=bindingPanel(color,true,String(art.title||'').trim());
   return {front,back,spine,color};

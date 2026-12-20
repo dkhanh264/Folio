@@ -2,8 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { defaultSettings } from './appearance'
 import {
   findBestSnippetOffset,
+  fitCover,
   fontFamilyFor,
   matchPositionInPages,
+  PAGE_HEIGHT,
+  PAGE_WIDTH,
+  pageHeightForScreen,
   paginateBlocks,
   resolveHrefMatch,
   wrapRuns,
@@ -13,6 +17,26 @@ import {
 
 const monoMeasure = (text: string, _run: InlineRun, fontSize = 20) =>
   text.length * (fontSize * 0.55)
+
+describe('fitCover', () => {
+  it.each([
+    [800, 1104, 2140],
+    [440, 1370, 1740],
+    [1600, 900, 550],
+    [640, 960, PAGE_HEIGHT],
+  ])(
+    'centers %i x %i artwork on a %i high leaf without cropping',
+    (width, height, pageHeight) => {
+      const { x, y, w, h } = fitCover(width, height, pageHeight)
+      expect(x).toBeGreaterThanOrEqual(-0.001)
+      expect(y).toBeGreaterThanOrEqual(-0.001)
+      expect(x * 2 + w).toBeCloseTo(PAGE_WIDTH)
+      expect(y * 2 + h).toBeCloseTo(pageHeight)
+      expect(w / h).toBeCloseTo(width / height)
+      expect(Math.min(x, y)).toBeCloseTo(0)
+    },
+  )
+})
 
 describe('fontFamilyFor', () => {
   it('maps reader fonts to expected bundled font stacks', () => {
@@ -97,6 +121,57 @@ describe('resolveHrefMatch', () => {
 })
 
 describe('paginateBlocks', () => {
+  it('fits tall phone pages without stretching the type or losing text', () => {
+    const height = pageHeightForScreen(390, 844)
+    expect(PAGE_WIDTH / height).toBeCloseTo(390 / 844, 3)
+    expect(pageHeightForScreen(1080, 740)).toBe(PAGE_HEIGHT)
+    expect(PAGE_WIDTH / pageHeightForScreen(844, 390, true)).toBeCloseTo(
+      844 / 390,
+      2,
+    )
+    const sections: SectionBlocksInput[] = [
+      {
+        sectionIndex: 0,
+        sectionCfi: 'epubcfi(/6/2)',
+        chapterLabel: 'Chương 1',
+        blocks: [
+          {
+            kind: 'paragraph',
+            anchorIds: [],
+            runs: [
+              {
+                bold: false,
+                italic: false,
+                code: false,
+                link: false,
+                text: 'Trên đường về nhà '.repeat(210),
+              },
+            ],
+          },
+        ],
+      },
+    ]
+    const pages = (pageHeight: number) =>
+      paginateBlocks(
+        sections,
+        {
+          settings: defaultSettings,
+          measure: monoMeasure,
+          pageHeight,
+        },
+        'Tập một',
+      ).pages
+    const standard = pages(PAGE_HEIGHT)
+    const phone = pages(height)
+    expect(phone.length).toBeLessThan(standard.length)
+    const content = (items: typeof phone) =>
+      items
+        .map((page) => page.pageText)
+        .join('')
+        .replace(/\s+/g, '')
+    expect(content(phone)).toBe(content(standard))
+  })
+
   it('paginates multi-section content and maps section start pages', () => {
     const longSentence = Array.from(
       { length: 45 },

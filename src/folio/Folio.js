@@ -6,24 +6,76 @@ import {createFoley} from './Foley.js';
 import * as T from './vendor/three.module.min.js';
 import { GLTFLoader } from './vendor/GLTFLoader.js';
 
+const DEFAULT_MODEL_URL=new URL('./Folio.glb',import.meta.url).href;
+const modelBuffers=new Map();
+function loadModelBuffer(url){
+  let p=modelBuffers.get(url);
+  if(!p){
+    p=fetch(url).then(res=>{
+      if(!res.ok)throw Error('Failed to load model: '+res.status);
+      return res.arrayBuffer();
+    }).catch(err=>{
+      if(modelBuffers.get(url)===p)modelBuffers.delete(url);
+      throw err;
+    });
+    modelBuffers.set(url,p);
+  }
+  return p;
+}
+export function preloadModel(modelURL=DEFAULT_MODEL_URL){
+  return loadModelBuffer(modelURL).then(()=>undefined,()=>undefined);
+}
+function yieldToPaint(){
+  if(typeof requestAnimationFrame==='function'&&(typeof document==='undefined'||document.visibilityState!=='hidden')){
+    return new Promise(resolve=>{
+      let done=false,rafId=0;
+      const timerId=setTimeout(()=>{if(done)return;done=true;if(rafId)cancelAnimationFrame(rafId);resolve();},34);
+      rafId=requestAnimationFrame(()=>{if(done)return;done=true;clearTimeout(timerId);resolve();});
+    });
+  }
+  return new Promise(resolve=>setTimeout(resolve,0));
+}
+
 // renderPage(index) returns a canvas, an image, or a Promise for either. Indices start at 0.
-export async function mountBook(host, {count, renderPage, initial=0, single=false,
-  flat=false, onChange=()=>{}, onError=console.error, modelURL, bookFile=null, pdfBack=true, pdfPassword, cover=null, coverFit='contain', motion=null,duration=910,startClosed=false,bookmarks=[],volume=.72,muted=false}={}) {
+export async function mountBook(host, {count, renderPage, initial=0, single=false, pageAspect=null, onCenterTap,
+  flat=false, onChange=()=>{}, onError=console.error, modelURL, bookFile=null, pdfBack=true, pdfPassword, cover=null, coverFit='contain', motion=null,duration=720,startClosed=false,bookmarks=[],volume=.72,muted=false}={}) {
   if (!Number.isInteger(count) || count<1 || typeof renderPage!=='function')
     throw Error('A positive page count and a renderPage callback are required');
   const foley=createFoley({volume,muted});
-  let leaf,flatLeaf,renderer,scene,camera,left,right,front,back,shade,view;
+  let leaf,flatLeaf,renderer,scene,camera,left,right,front,back,view;
   let key,sky,applyBinding,artwork=null,coverVersion=0,side='front';
-  let rig={},closed=!!startClosed,closure=Number(closed),coverFrame=0,tagFrame=0,tagMotion=null,lastPair,flatCover;
+  let rig={},closed=!!startClosed,closure=Number(closed),coverFrame=0,coverAngle=0,spinFrame=0,tagFrame=0,tagMotion=null,lastPair,flatCover;
   const marks=new Set(bookmarks.filter(n=>Number.isInteger(n)&&n>=0&&n<count));
   const clip=(n,a,b)=>Math.max(a,Math.min(b,n));
+  const smoothstep=v=>{const x=clip(v,0,1);return x*x*(3-2*x);};
+  function bezier(x1,y1,x2,y2){
+    const cx=3*x1,bx=3*(x2-x1)-cx,ax=1-cx-bx;
+    const cy=3*y1,by=3*(y2-y1)-cy,ay=1-cy-by;
+    const sx=t=>((ax*t+bx)*t+cx)*t;
+    const dx=t=>(3*ax*t+2*bx)*t+cx;
+    const sy=t=>((ay*t+by)*t+cy)*t;
+    return x=>{
+      if(x<=0)return 0;if(x>=1)return 1;
+      let t=x;
+      for(let i=0;i<4;i++){
+        const d=dx(t);if(Math.abs(d)<1e-5)break;
+        t=clip(t-(sx(t)-x)/d,0,1);
+      }
+      return sy(t);
+    };
+  }
+  const paperEase=bezier(.26,.04,.18,1);
+  const coverOpenEase=bezier(.18,.08,.16,1);
+  const coverCloseEase=bezier(.42,0,.24,1);
+  const orbitEase=bezier(.22,1,.36,1);
+  const angleForSide=s=>s==='back'?Math.PI:s==='spine'?Math.PI*.5:0;
   const cache=new Map(), baseMaps=new Set();
   const canvas=document.createElement('canvas');
   const signal=new AbortController();
   let current=clip(Math.trunc(initial),0,count-1), size=0, force=single, dead=false;
-  let drag=null, turn=null, frame=0, epoch=0, pending=false, mounted=false;
+  let drag=null, turn=null, frame=0, epoch=0, pending=false, mounted=false, queuedDir=0, settleAccel=null, prefetchTimer=0, resizeRaf=0;
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
-  const moving=()=>motion??!reduced.matches;
+  const moving=()=>motion ?? !reduced.matches;
   let displayDpr=1,slowFrames=0,measuredFrames=0;
   // Use a lighter drawing buffer during the turn only if frame delivery is slow.
   function turnResolution(active){
@@ -40,7 +92,7 @@ export async function mountBook(host, {count, renderPage, initial=0, single=fals
       if(renderer&&delta>=6&&delta<750){
         measuredFrames=measuredFrames*.94+1;slowFrames=slowFrames*.94+Number(delta>38);
       }
-      elapsed+=Math.min(110,Math.max(0,delta));prev=now;
+      elapsed+=Math.min(56,Math.max(0,delta));prev=now;
       return ms?Math.min(1,elapsed/ms):1;
     };
   }
@@ -48,7 +100,8 @@ export async function mountBook(host, {count, renderPage, initial=0, single=fals
   try {
     if (flat || !canvas.getContext('webgl2',{alpha:true,antialias:true})) throw Error('2D');
     renderer=new T.WebGLRenderer({canvas,alpha:true,antialias:true});
-    const file=await new GLTFLoader().loadAsync(modelURL||new URL('./Folio.glb',import.meta.url).href);
+    const buffer=await loadModelBuffer(modelURL||DEFAULT_MODEL_URL);
+    const file=await new Promise((resolve,reject)=>new GLTFLoader().parse(buffer,'',resolve,reject));
     scene=file.scene;
     applyBinding=bindingMaterials(scene,renderer);
     [left,right,front,back]=['PageLeft','PageRight','LeafFront','LeafBack'].map(n=>scene.getObjectByName(n));
@@ -65,7 +118,23 @@ export async function mountBook(host, {count, renderPage, initial=0, single=fals
     sky=new T.HemisphereLight(0xfffefb,0xd4b994,1.87);scene.add(sky);
     key=new T.DirectionalLight(0xfffcf6,1.57);
     key.position.set(-.32,1,.28);scene.add(key);
-    leaf=makeLeaf(front,back);shade=leaf.shadow;scene.add(shade);
+    // A single small shadow map for the board moving over the right leaf.
+    // Freeze it at rest so a regular page turn does not need a shadow pass.
+    if(pageAspect&&host.clientWidth>=768){
+      renderer.shadowMap.enabled=true;
+      renderer.shadowMap.type=T.PCFShadowMap;
+      key.castShadow=true;
+      key.shadow.autoUpdate=false;
+      key.shadow.needsUpdate=true;
+      key.shadow.radius=5;
+      key.shadow.bias=-.0004;
+      key.shadow.mapSize.set(512,512);
+      Object.assign(key.shadow.camera,{left:-.21,right:.21,bottom:-.18,top:.18,near:.6,far:1.5});
+      key.shadow.camera.updateProjectionMatrix();
+      rig.pivot.traverse(m=>{if(m.isMesh)m.castShadow=true;});
+      right.receiveShadow=true;
+    }
+    leaf=makeLeaf(front,back);
     for(const tag of [rig.tagL,rig.tagR]){
       const shadow=new T.Mesh(tag.geometry,new T.MeshBasicMaterial({transparent:true,color:0x361602,opacity:.27,depthWrite:false,side:T.DoubleSide}));
       shadow.position.set(.0007,-.00084,.0008);shadow.scale.set(1.09,1,1.011);tag.add(shadow);
@@ -97,15 +166,33 @@ export async function mountBook(host, {count, renderPage, initial=0, single=fals
     if(renderer)applyBinding(art);
     else flatCover=art?.front||originalCover;
     artwork=art;
-    side='front';
+    side='front';coverAngle=0;
     if(mounted){draw();onChange(state());}
     return true;
   }
   const setCover=(image,fit=coverFit)=>updateCover(image,fit,isBookFile(image));
   const setBookCover=(file,fit=coverFit)=>updateCover(file,fit,true);
+  function spinCoverTo(targetAngle,onDone){
+    cancelAnimationFrame(spinFrame);spinFrame=0;
+    const from=coverAngle,diff=Math.abs(targetAngle-from);
+    if(!moving()||diff<.002){coverAngle=targetAngle;draw();onDone?.();return;}
+    const ms=Math.max(260,Math.round(480*diff/Math.PI));
+    const advance=clock(ms);
+    foley.cover(false,true);
+    const tick=now=>{
+      if(dead)return;
+      const t=advance(now);
+      coverAngle=from+(targetAngle-from)*orbitEase(t);
+      draw();
+      if(t<1)spinFrame=requestAnimationFrame(tick);
+      else{spinFrame=0;coverAngle=targetAngle;onDone?.();}
+    };
+    tick(performance.now());
+  }
   function showCover(value='front'){
     if(dead||!closed||!['front','back','spine'].includes(value))return;
-    side=value;draw();onChange(state());
+    side=value;onChange(state());
+    spinCoverTo(angleForSide(value));
   }
   view.className='folio-view';
   Object.assign(view.style,{display:'block',touchAction:'pinch-zoom',maxWidth:'100%',maxHeight:'100%'});
@@ -144,18 +231,25 @@ export async function mountBook(host, {count, renderPage, initial=0, single=fals
     const span=size===1?.168+.042*c:.337-.16*c*c*c;
     const aspect=view.width/view.height;
     // The page rises towards the viewer. Reserve space above it during the turn.
-    const height=Math.max(.268,span/aspect,.268+Math.sin(c*Math.PI)*.015);
-    const width=height*aspect;
-    const x=size===1?.082-.009*c:.073*c;
-    const tilt=.194-.034*c;
+    const fit=pageAspect ? 1-c : 0;
+    const full=Math.max(.268,span/aspect,.268+Math.sin(c*Math.PI)*.015);
+    const height=full*(1-fit)+(size===1?.208:.233)*fit;
+    const width=full*aspect*(1-fit)+(size===1?.148:.326)*fit;
+    // Match the shelf's straight-on board when closed. Let the camera
+    // follow the hinge as the left stack comes to rest on the desk.
+    const desk=Boolean(pageAspect&&size===2);
+    const x=desk?.0785*c*(2-c):size===1?.082-.009*c-.008*fit:.073*c;
+    const theta=closure<.99?0:coverAngle;
+    const orbitTilt=desk?.042*Math.sin(theta):0;
+    const tilt=desk?.114*fit+orbitTilt:.194-.034*c-(size===1?.192:.08)*fit;
     camera.left=-width/2;camera.right=width/2;camera.top=height/2;camera.bottom=-height/2;
-    const theta=side==='front'||closure<.99?0:side==='back'?Math.PI:Math.PI*.5;
     const co=Math.cos(theta),si=Math.sin(theta),center=theta?.0785:x;
     key.position.set(-.32*co-si,co-.32*si,.28);
     sky.position.set(-si,co,0);
-    camera.up.set(-si,co,0);
-    camera.position.set(center-.034*c*co-.782*si,.018+.782*co-.034*c*si,tilt);
-    camera.lookAt(center,.018,-.002-.004*c);
+    camera.up.set(0,0,-1);
+    const sway=desk||theta>.001?0:.034*c;
+    camera.position.set(center-sway*co-.782*si,.018+.782*co-sway*si,tilt);
+    camera.lookAt(center,.018,desk?0:-.002-.004*c+.002*fit);
     camera.updateProjectionMatrix();
   }
   function stack(mesh,b,press){
@@ -170,6 +264,10 @@ export async function mountBook(host, {count, renderPage, initial=0, single=fals
     const progress=turn?fraction(current)*(1-u)+fraction(turn.dest)*u:fraction(current);
     const balance=2*progress-1;
     rig.pivot.rotation.z=-angle;
+    if(key.castShadow){
+      key.shadow.intensity=Math.min(.85, c*4);
+      if(c>0)key.shadow.needsUpdate=true;
+    }
     rig.spine.rotation.z=-angle/2;rig.spine.scale.x=.01+.99*Math.sin(angle/2);
     for(const mesh of [left,rig.l])stack(mesh,balance,c);
     for(const mesh of [right,rig.r])stack(mesh,-balance,c);
@@ -182,13 +280,15 @@ export async function mountBook(host, {count, renderPage, initial=0, single=fals
       const pageIndex=slots[i], side=i===0?-1:1;
       let k=marks.has(pageIndex)?1:0;
       if(tagMotion?.index===pageIndex)k=tagMotion.k;
-      if(turn)k*=Math.max(0,1-u*7);
-      k*=Math.max(0,1-c*5);
+      if(turn)k*=smoothstep(1-u*5.5);
+      k*=smoothstep(1-c*4.5);
       r.visible=k>.003;
       if(!r.visible)continue;
+      if(r.userData.baseX===undefined)r.userData.baseX=r.position.x;
+      r.position.x=r.userData.baseX+side*.0065;
       r.position.y=.0197-side*.01155*balance-(i===0?.01745:0);
-      r.scale.set(.91,1,k);r.rotation.y=side*.11*Math.sin(Math.PI*k);
-      r.rotation.x=.034*Math.sin(Math.PI*k);
+      r.scale.set(.68,1,k*.76);r.rotation.y=side*.08*Math.sin(Math.PI*k);
+      r.rotation.x=.028*Math.sin(Math.PI*k);
     }
     cameraFit();
     renderer.render(scene,camera);
@@ -198,12 +298,18 @@ export async function mountBook(host, {count, renderPage, initial=0, single=fals
     const g=view.getContext('2d'),W=view.width,H=view.height;
     g.clearRect(0,0,W,H);
     const c=closure,cos=Math.cos,sin=Math.sin,pi=Math.PI;
-    const w=Math.min(H*.634,W/(size===1?1.085:2.14)),h=w*208/148;
+    const singlePage=pageAspect && size===1 && c===0;
+    const desk=pageAspect&&size===2&&side==='front';
+    const w=singlePage?W:desk?H*(.634-.088*c):Math.min(H*.634,W/(size===1?1.085:2.14)),h=singlePage?H:w*208/148;
     const u=turn?.t||0, f=(1-u)*fraction(current)+u*fraction(turn?.dest??current);
-    if(side!=='front'&&c>.5){
-      const spine=side==='spine',b=w*(spine?.225:1.048);
+    const theta=c<.99?0:coverAngle;
+    if(theta>Math.PI*.25&&c>.5){
+      const spine=theta<Math.PI*.75;
+      const baseAngle=spine?Math.PI*.5:Math.PI;
+      const squash=Math.max(.18,Math.abs(cos(theta-baseAngle)));
+      const b=w*(spine?.225:1.048);
       const img=spine?artwork?.spine:artwork?.back;
-      g.save();g.translate((W-b)/2,(H-h*1.08)/2);
+      g.save();g.translate(W/2,(H-h*1.08)/2);g.scale(squash,1);g.translate(-b/2,0);
       g.fillStyle=artwork?.color||'#59241b';g.fillRect(0,0,b,h*1.08);
       if(img)g.drawImage(img,0,0,b,h*1.08);
       if(spine){
@@ -214,9 +320,9 @@ export async function mountBook(host, {count, renderPage, initial=0, single=fals
       }
       g.restore();return;
     }
-    const hinge=W/2-(size===1?1:c)*w*.52;
+    const hinge=singlePage?0:W/2-(size===1?1:desk?c*(2-c):c)*w*.52;
     const shown=turn?.imgs||lastPair;
-    g.save();g.translate(hinge,H*.504);
+    g.save();g.translate(hinge,H*(singlePage?.5:.504));
     function rect(col,x,y,b,d){
       g.fillStyle=col;g.fillRect(x,y,b,d);
     }
@@ -228,7 +334,7 @@ export async function mountBook(host, {count, renderPage, initial=0, single=fals
     function half(side,stretch,img,amount,lift){
       if(stretch<.002)return;
       g.save();g.transform(side*stretch,-lift*.072,0,1,0,0);
-      const depth=(.008+.027*amount)*h,top=-h*.5-depth/2;
+      const depth=singlePage?0:(.008+.027*amount)*h,top=-h*.5-depth/2;
       rect(artwork?.color||'#52251b',0,-h*.534,w*1.048,h*1.073);
       rect('#b08a50',0,-h*.52,w*1.028,h*1.04);
       rect(artwork?.color||'#632d20',0,-h*.517,w*1.022,h*1.034);
@@ -257,11 +363,11 @@ export async function mountBook(host, {count, renderPage, initial=0, single=fals
     if(turn)flatLeaf(g,w,h,turn,f,size===1);
     pair(current).forEach((n,i)=>{
       let k=tagMotion?.index===n?tagMotion.k:marks.has(n)?1:0;
-      k*=Math.max(0,1-c*6)*Math.max(0,1-u*7);
-      if(!k)return;
-      const b=w*.079, d=h*.287;
-      g.save();g.translate((i?1:-1)*w*.926,-h*.545);
-      g.rotate(.066*sin(k*pi));g.scale(1,k);
+      k*=smoothstep(1-c*4.5)*smoothstep(1-u*5.5);
+      if(k<=.003)return;
+      const b=w*.068, d=h*.235;
+      g.save();g.translate((i?1:-1)*w*.955,-h*.545);
+      g.rotate(.052*sin(k*pi));g.scale(1,k);
       g.beginPath();g.moveTo(-b/2,0);g.lineTo(b/2,0);g.lineTo(b/2,d);g.lineTo(0,d-b*.43);g.lineTo(-b/2,d);g.closePath();
       g.fillStyle='#a31218';g.shadowColor='#3517077a';g.shadowBlur=4;g.shadowOffsetX=2;g.fill();g.shadowBlur=0;
       g.strokeStyle='#dcab5d';g.lineWidth=1.4;g.stroke();
@@ -275,26 +381,39 @@ export async function mountBook(host, {count, renderPage, initial=0, single=fals
     turnResolution(false);
     if(renderer){
       left.material.map=a.tex;right.material.map=b.tex;
-      front.visible=back.visible=shade.visible=false;
+      front.visible=back.visible=false;
     }
     draw();
   }
-  function setClosed(value){
-    if(dead||pending||turn||drag||!mounted||value===closed&&!coverFrame)return;
+  function animateClosure(value){
     cancelAnimationFrame(coverFrame);
     side='front';closed=value;
     const from=closure,target=Number(value);
-    const ms=moving()?1060*Math.abs(from-target):0;
+    const ms=moving()?(value?740:700)*Math.abs(from-target):0;
+    const easeFn=value?coverCloseEase:coverOpenEase;
     const advance=clock(ms);
     foley.cover(value,!ms);
     let landed=false;
     const tick=now=>{
+      if(dead)return;
       const t=advance(now);
-      closure=from+(target-from)*t*t*(3-2*t);
-      if(!landed&&t>=.925){landed=true;foley.contact(value,!ms);}
+      closure=from+(target-from)*easeFn(t);
+      if(!landed&&t>=.90){landed=true;foley.contact(value,!ms);}
       draw();coverFrame=t<1?requestAnimationFrame(tick):0;
+      if(t>=1&&!value)prefetch();
     };
     tick(performance.now());onChange(state());
+  }
+  function setClosed(value){
+    if(dead||pending||turn||drag||!mounted||value===closed&&!coverFrame&&!spinFrame)return;
+    queuedDir=0;
+    if(!value&&coverAngle>.005){
+      side='front';onChange(state());
+      spinCoverTo(0,()=>animateClosure(false));
+      return;
+    }
+    if(value&&spinFrame){cancelAnimationFrame(spinFrame);spinFrame=0;}
+    animateClosure(value);
   }
   function toggleBookmark(index=current){
     if(!Number.isInteger(index)||index<0||index>=count||dead||turn||pending)return;
@@ -302,35 +421,60 @@ export async function mountBook(host, {count, renderPage, initial=0, single=fals
     foley.ribbon(add,size===1?0:index<current?-1:index===current?-1:1);
     if(add)marks.add(index);else marks.delete(index);
     cancelAnimationFrame(tagFrame);
-    const advance=clock(moving()?(add?600:310):0);
+    const advance=clock(moving()?(add?540:280):0);
+    const norm=1/(1-Math.exp(-6.8)*Math.cos(Math.PI*2.25));
     const animate=now=>{
+      if(dead)return;
       const t=advance(now);
-      tagMotion=t===1?null:{index,k:add?1-(1-t)**3+.075*Math.sin(t*Math.PI*3)*Math.sin(t*Math.PI):1-t*t};
+      tagMotion=t===1?null:{index,k:add?(1-Math.exp(-6.8*t)*Math.cos(t*Math.PI*2.25))*norm:Math.pow(1-t,2.2)};
       draw();tagFrame=t<1?requestAnimationFrame(animate):0;
     };
     animate(performance.now());onChange(state());
   }
   const pair=i=>size===1?[-1,i]:[i,i+1];
+  const windowIds=center=>{
+    const keep=new Set();
+    for(const delta of [-size,0,size]){
+      const base=center+delta;
+      if(base<0||base>=count)continue;
+      for(const id of pair(base)){const v=valid(id);if(v>=0)keep.add(v);}
+    }
+    return keep;
+  };
+  function prefetch(){
+    clearTimeout(prefetchTimer);
+    if(dead||closed||turn||drag||coverFrame)return;
+    const token=epoch;
+    prefetchTimer=setTimeout(()=>{
+      if(dead||token!==epoch||closed||turn||drag||coverFrame)return;
+      for(const delta of [size,-size]){
+        const base=current+delta;
+        if(base<0||base>=count)continue;
+        for(const id of pair(base)){const v=valid(id);if(v>=0)page(v).catch(()=>{});}
+      }
+    },50);
+  }
   const normalize=i=>Math.floor(clip(Math.trunc(i),0,count-1)/size)*size;
   async function goTo(i){
     if(dead||!Number.isFinite(i))return;
     const token=++epoch;
+    queuedDir=0;settleAccel=null;clearTimeout(prefetchTimer);
     foley.cancel();
     cancelAnimationFrame(frame);turn=drag=null;pending=true;
     const dest=normalize(i), ids=pair(dest);
     try{
       const images=await Promise.all(ids.map(page));
       if(dead||token!==epoch)return;
-      current=dest;rest(...images);prune(new Set(ids.map(valid)));mounted=true;
-      onChange(state());
+      current=dest;rest(...images);prune(windowIds(current));mounted=true;
+      onChange(state());prefetch();
     }finally{if(token===epoch)pending=false;}
   }
   function resize(){
     if(dead)return;
     const w=host.clientWidth,h=host.clientHeight;
     if((!w||!h)&&mounted)return;
-    size=force||w/Math.max(1,h)<1.08?1:2;
-    const aspect=renderer?(size===1?.666:1.34):size*.7115;
+    size=force||(pageAspect?w<768:w/Math.max(1,h)<1.08)?1:2;
+    const aspect=pageAspect?(size===1?pageAspect:1.4):renderer?(size===1?.666:1.34):size*.7115;
     const width=Math.max(1,Math.min(w,h*aspect)),height=width/aspect;
     view.style.width=width+'px';view.style.height=height+'px';
     const dpr=Math.min(2,Math.max(1.25,devicePixelRatio||1),(renderer?1800:1560)/Math.max(width,height));
@@ -362,54 +506,105 @@ export async function mountBook(host, {count, renderPage, initial=0, single=fals
       foley.begin(dir);
       if(renderer){
         [left,right,front,back].forEach((m,i)=>{m.material.map=imgs[i].tex;});
-        front.visible=back.visible=shade.visible=true;
+        front.visible=back.visible=true;
         if(moving())turnResolution(true);
       }
       return true;
     }finally{if(token===epoch)pending=false;}
   }
-  // Run at most one deformation per display refresh. Keep the last pointer sample.
-  function settle(commit,velocity=0){
+  function finishTurn(commit,instant){
     if(!turn)return;
-    const goal=commit?1:0,from=turn.t,dy=turn.grip.dy;
+    const finished=turn;
+    const imgs=finished.imgs;
+    const pairImgs=commit
+      ?(size===1?[imgs[0],imgs[1]]:finished.dir>0?[imgs[3],imgs[1]]:[imgs[0],imgs[2]])
+      :(size===1?[imgs[0],finished.dir>0?imgs[2]:imgs[3]]:finished.dir>0?[imgs[0],imgs[2]]:[imgs[3],imgs[1]]);
+    if(commit)current=finished.dest;
+    turn=null;settleAccel=null;
+    rest(...pairImgs);prune(windowIds(current));
+    foley.finish(commit,instant);
+    onChange(state());
+    if(queuedDir!==0){
+      const nextDir=queuedDir;queuedDir=0;
+      step(nextDir);
+    }else prefetch();
+  }
+  // Run at most one deformation per display refresh. Keep the last pointer sample.
+  function settle(commit,velocity=0,hadDrag=false){
+    if(!turn)return;
+    let from=turn.t,dy=turn.grip.dy;
+    const goal=commit?1:0;
     const dist=Math.abs(goal-from),speed=clip(velocity*Math.sign(goal-from),0,3.5);
-    const ms=moving()&&dist>0?Math.max(125,duration*Math.pow(dist,.79)/(1+speed*.28)):0;
-    const advance=clock(ms);
-    const tangent=clip(speed*ms/1000/Math.max(.001,dist),0,2.3);
+    let ms=moving()&&dist>0?Math.max(125,duration*Math.pow(dist,.79)/(1+speed*.28)):0;
+    let advance=clock(ms);
+    let tangent=speed>.05?clip(speed*ms/1000/Math.max(.001,dist),0,2.3):0;
+    let accelerated=false;
+    settleAccel=()=>{
+      if(accelerated||!turn||!moving())return;
+      accelerated=true;
+      from=turn.t;dy=turn.grip.dy;
+      ms=125;tangent=0;
+      advance=clock(ms);
+    };
     const tick=now=>{
       if(!turn||dead)return;
       const k=advance(now);
-      if(k>=1){foley.finish(commit,!ms);goTo(commit?turn.dest:current).catch(onError);return;}
-      const smooth=k*k*(3-2*k);
-      turn.grip.dy=dy*(1-smooth);
+      if(k>=1){pose(goal);finishTurn(commit,!ms);return;}
+      const base=speed>.05?k*k*(3-2*k):paperEase(k);
+      if(hadDrag){
+        turn.grip.dy=dy*(1-k*k*(3-2*k));
+      }else{
+        turn.grip.dy=dy*(1-k)-.095*Math.sin(Math.PI*k);
+      }
       // Hermite transition preserves finger velocity and settles without overshoot.
-      pose(from+(goal-from)*(smooth+tangent*k*(1-k)*(1-k)));
+      pose(from+(goal-from)*clip(base+tangent*k*(1-k)*(1-k),0,1));
       frame=requestAnimationFrame(tick);
     };
     tick(performance.now());
   }
-  function step(dir){if(closed){setClosed(false);return;}if(!drag)start(dir).then(ok=>{if(ok)settle(true);}).catch(onError);}
+  function step(dir){
+    if(closed){setClosed(false);return;}
+    if(drag)return;
+    if(turn||pending){queuedDir=dir;settleAccel?.();return;}
+    start(dir).then(ok=>{
+      if(ok){settle(true,0,false);if(queuedDir!==0)settleAccel?.();}
+      else queuedDir=0;
+    }).catch(onError);
+  }
   function dimensions(){
     const b=view.getBoundingClientRect();
     if(renderer){
-      const unit=b.height/(camera.top-camera.bottom);
-      return {w:.148*unit,mid:b.left+b.width/2-(size===1?.082*unit:0),cy:b.top+b.height*.54};
+      const unit=b.width/(camera.right-camera.left);
+      return {w:.148*unit,mid:b.left+b.width/2-(size===1?(pageAspect?.074:.082)*unit:0),cy:b.top+b.height*.54};
     }
+    if(pageAspect&&size===1)return {w:b.width,mid:b.left,cy:b.top+b.height*.5};
     const w=Math.min(b.height*.634,b.width/(size===1?1.085:2.14));
     return {w,mid:b.left+b.width/2-(size===1?w*.52:0),cy:b.top+b.height*.49};
   }
   listen(view,'pointerdown',e=>{
     if(e.button!==0||!e.isPrimary||turn||pending||drag)return;
+    queuedDir=0;
     foley.unlock();
-    if(closed||coverFrame){if(closed)setClosed(false);return;}
+    if(closed||coverFrame||spinFrame){if(closed)setClosed(false);return;}
     view.setPointerCapture(e.pointerId);
     const {w,mid,cy}=dimensions();
-    drag={id:e.pointerId,x:e.clientX,y:e.clientY,t:0,vel:0,stamp:e.timeStamp,w,mid,cy};
+    drag={id:e.pointerId,x:e.clientX,y:e.clientY,t:0,dy:0,vel:0,stamp:e.timeStamp,w,mid,cy};
   });
   function showGrab(d){
     if(!turn||!moving())return;
     turn.grip.x=d.pinch;turn.grip.y=d.corner;turn.grip.dy=d.dy;
-    pose(d.t);
+    const gap=d.t-turn.t;
+    if(turn.t===0&&Math.abs(gap)>.02){
+      pose(turn.t+gap*.45);
+      queueGrab(d);
+    }else if(Math.abs(gap)>.004&&turn.t>0&&d.easingIn){
+      const next=turn.t+gap*.45;
+      if(Math.abs(d.t-next)<=.004){d.easingIn=false;pose(d.t);}
+      else{pose(next);queueGrab(d);}
+    }else{
+      d.easingIn=false;
+      pose(d.t);
+    }
   }
   function queueGrab(d){
     if(d.raf||!turn||!moving())return;
@@ -424,7 +619,8 @@ export async function mountBook(host, {count, renderPage, initial=0, single=fals
     const dt=Math.max(1,e.timeStamp-d.stamp);
     const alpha=1-Math.exp(-dt/44);
     d.vel+=(clip((next-d.t)*1000/dt,-5,5)-d.vel)*alpha;
-    d.t=next;d.dy=clip(dy,-.96,.96);d.stamp=e.timeStamp;
+    d.dy+=(clip(dy,-.96,.96)-d.dy)*alpha;
+    d.t=next;d.stamp=e.timeStamp;
   }
   listen(view,'pointermove',e=>{
     const d=drag;if(!d||e.pointerId!==d.id)return;
@@ -438,6 +634,7 @@ export async function mountBook(host, {count, renderPage, initial=0, single=fals
       if(Math.abs(dx)<4&&(!outer||Math.abs(d.corner)<.37))return;
       d.dir=outer&&Math.abs(d.corner)>.37?edge:Math.sign(dx);
       d.pinch=clip(size===1&&d.dir<0?1-u:d.dir*u,.67,1);
+      d.easingIn=true;
       d.ready=start(d.dir).catch(err=>{onError(err);return false;});
       d.ready.then(ok=>{if(ok&&drag===d)queueGrab(d);});
     }
@@ -454,28 +651,39 @@ export async function mountBook(host, {count, renderPage, initial=0, single=fals
         (d.t>.62||speed>-.42&&(d.t>.16||speed>.66&&d.t>.073));
       d.ready.then(ok=>{if(ok&&turn){
         if(moving()&&turn.t!==d.t){
-          turn.grip={x:d.pinch,y:d.corner,dy:d.dy};turn.t=d.t;
+          turn.grip={x:d.pinch,y:d.corner,dy:d.dy};
         }
-        settle(commit,speed);
+        settle(commit,speed,true);
       }});
-    }else if(e.type==='pointerup')step(d.x<view.getBoundingClientRect().left+view.clientWidth*.5?-1:1);
+    }else if(e.type==='pointerup'){
+      const x=(d.x-view.getBoundingClientRect().left)/view.clientWidth;
+      if(onCenterTap && x>.34 && x<.66)onCenterTap();
+      else step(x<.5?-1:1);
+    }
   }
   listen(view,'pointerup',release);listen(view,'pointercancel',release);
   listen(view,'lostpointercapture',release);
   listen(document,'visibilitychange',()=>{if(document.hidden)foley.quiet();});
   listen(view,'webglcontextrestored',()=>goTo(current).catch(onError));
   function destroy(){
-    foley.destroy();dead=true;++epoch;cancelAnimationFrame(coverFrame);cancelAnimationFrame(tagFrame);cancelAnimationFrame(frame);signal.abort();observer.disconnect();
+    foley.destroy();dead=true;++epoch;clearTimeout(prefetchTimer);cancelAnimationFrame(resizeRaf);cancelAnimationFrame(coverFrame);cancelAnimationFrame(spinFrame);cancelAnimationFrame(tagFrame);cancelAnimationFrame(frame);signal.abort();observer.disconnect();
     prune(new Set());view.remove();applyBinding?.(null);artwork=null;flatCover=null;
     scene?.traverse(m=>{if(m.isMesh){m.geometry.dispose();if(![left,right,front,back].includes(m))m.material.map?.dispose();m.material.dispose();}});
+    key?.shadow.dispose();
     baseMaps.forEach(t=>t?.dispose());renderer?.dispose();
   }
   if(reduced.addEventListener)listen(reduced,'change',()=>{if(mounted&&motion==null)onChange(state());});
-  const observer=new ResizeObserver(resize);
+  const observer=new ResizeObserver(()=>{
+    if(!resizeRaf)resizeRaf=requestAnimationFrame(()=>{resizeRaf=0;resize();});
+  });
   resize();
   try{
+    if(renderer)await yieldToPaint();
+    if(dead)throw Error('Destroyed');
     if(cover!=null)await setCover(cover).catch(onError);
     else if(bookFile!=null)await setBookCover(bookFile).catch(onError);
+    await yieldToPaint();
+    if(dead)throw Error('Destroyed');
     await goTo(current);
   }catch(e){destroy();throw e;}
   observer.observe(host);

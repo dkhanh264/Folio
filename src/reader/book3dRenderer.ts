@@ -11,6 +11,26 @@ import { palette } from './appearance'
 export const PAGE_WIDTH = 1080
 export const PAGE_HEIGHT = 1518
 
+export function fitCover(width: number, height: number, pageHeight: number) {
+  const scale = Math.min(PAGE_WIDTH / width, pageHeight / height)
+  const w = width * scale
+  const h = height * scale
+  return { x: (PAGE_WIDTH - w) / 2, y: (pageHeight - h) / 2, w, h }
+}
+
+// Reflow phone pages before drawing the texture so type keeps its proportions.
+export function pageHeightForScreen(
+  width: number,
+  height: number,
+  phoneLandscape = false,
+) {
+  if ((width >= 768 && !phoneLandscape) || width <= 0) return PAGE_HEIGHT
+  return Math.max(
+    phoneLandscape ? 450 : PAGE_HEIGHT,
+    Math.min(3000, Math.round((PAGE_WIDTH * height) / width)),
+  )
+}
+
 export interface InlineRun {
   text: string
   bold: boolean
@@ -761,187 +781,218 @@ export function resolveHrefMatch(
 
 export interface LayoutMetrics {
   settings: ReaderSettings
+  pageHeight?: number
   measure: (text: string, run: InlineRun, fontSize: number) => number
 }
 
-export function paginateBlocks(
-  sections: readonly SectionBlocksInput[],
-  { settings, measure }: LayoutMetrics,
-  fallbackTitle: string,
-): {
+interface PaginationState {
   pages: BookPage[]
   sectionStartPages: Map<number, number>
-} {
+  settings: ReaderSettings
+  measure: (text: string, run: InlineRun, fontSize: number) => number
+  pageHeight: number
+  outerMargin: number
+  innerMargin: number
+  baseFontSize: number
+  bodyLineHeight: number
+  topY: number
+  bottomY: number
+}
+
+function createPaginationState({
+  settings,
+  measure,
+  pageHeight = PAGE_HEIGHT,
+}: LayoutMetrics): PaginationState {
   const outerMargin = Math.round(52 + settings.margin * 1.15)
   const innerMargin = outerMargin + 26
   const baseFontSize = Math.round(settings.fontSize * 2.1)
   const bodyLineHeight = Math.round(baseFontSize * settings.lineHeight)
-  const topY = 128
-  const bottomY = PAGE_HEIGHT - 108
-  const pages: BookPage[] = []
-  const sectionStartPages = new Map<number, number>()
+  return {
+    pages: [],
+    sectionStartPages: new Map<number, number>(),
+    settings,
+    measure,
+    pageHeight,
+    outerMargin,
+    innerMargin,
+    baseFontSize,
+    bodyLineHeight,
+    topY: 128,
+    bottomY: pageHeight - 108,
+  }
+}
 
-  const contentWidthForPage = (pageIndex: number) =>
-    PAGE_WIDTH - (outerMargin + innerMargin) + (pageIndex >= 0 ? 0 : 0)
+interface SectionPaginator {
+  nextBlock: () => boolean
+  finalize: () => void
+}
 
-  const createPage = (
-    sectionIndex: number,
-    sectionCfi: string,
-    chapterLabel: string,
-  ): BookPage => ({
+function createSectionPaginator(
+  state: PaginationState,
+  section: SectionBlocksInput,
+): SectionPaginator | null {
+  if (!section.blocks.length) return null
+  const {
+    pages,
+    sectionStartPages,
+    settings,
+    measure,
+    outerMargin,
+    innerMargin,
+    baseFontSize,
+    bodyLineHeight,
+    topY,
+    bottomY,
+  } = state
+  const contentWidth = PAGE_WIDTH - (outerMargin + innerMargin)
+  const createPage = (): BookPage => ({
     index: pages.length,
-    sectionIndex,
-    sectionCfi,
-    cfi: sectionCfi ? joinIndir(sectionCfi, 'epubcfi(/4)') : '',
+    sectionIndex: section.sectionIndex,
+    sectionCfi: section.sectionCfi,
+    cfi: section.sectionCfi ? joinIndir(section.sectionCfi, 'epubcfi(/4)') : '',
     sectionFraction: 0,
     snippet: '',
     pageText: '',
     charOffsetInSection: 0,
-    chapterLabel,
+    chapterLabel: section.chapterLabel,
     anchorIds: new Set<string>(),
     items: [],
   })
 
-  for (const section of sections) {
-    if (!section.blocks.length) continue
-    const sectionPageStart = pages.length
-    let current = createPage(
-      section.sectionIndex,
-      section.sectionCfi,
-      section.chapterLabel,
-    )
+  const sectionPageStart = pages.length
+  let current = createPage()
+  pages.push(current)
+  sectionStartPages.set(section.sectionIndex, current.index)
+  let y = topY
+  const defaultSectionCfi = section.sectionCfi
+    ? joinIndir(section.sectionCfi, 'epubcfi(/4)')
+    : ''
+
+  const markBlockOnPage = (block: PageBlock) => {
+    if (block.cfi && current.cfi === defaultSectionCfi) {
+      current.cfi = block.cfi
+    }
+  }
+
+  const nextPage = () => {
+    current = createPage()
     pages.push(current)
-    sectionStartPages.set(section.sectionIndex, current.index)
-    let y = topY
-    const defaultSectionCfi = section.sectionCfi
-      ? joinIndir(section.sectionCfi, 'epubcfi(/4)')
-      : ''
+    y = topY
+  }
 
-    const markBlockOnPage = (block: PageBlock) => {
-      if (block.cfi && current.cfi === defaultSectionCfi) {
-        current.cfi = block.cfi
-      }
+  let blockIdx = 0
+  const nextBlock = (): boolean => {
+    if (blockIdx >= section.blocks.length) return false
+    const block = section.blocks[blockIdx++]
+    if (!block) return blockIdx < section.blocks.length
+
+    if (block.kind === 'divider') {
+      if (y + 38 > bottomY) nextPage()
+      markBlockOnPage(block)
+      for (const id of block.anchorIds) current.anchorIds.add(id)
+      y += 16
+      current.items.push({ kind: 'divider', y })
+      y += 26
+      return blockIdx < section.blocks.length
     }
 
-    const nextPage = () => {
-      current = createPage(
-        section.sectionIndex,
-        section.sectionCfi,
-        section.chapterLabel,
-      )
-      pages.push(current)
-      y = topY
+    if (block.kind === 'image') {
+      const remaining = bottomY - y
+      const imgBoxH = Math.min(620, Math.max(260, bottomY - topY - 40))
+      if (remaining < 240 && current.items.length > 0) {
+        nextPage()
+      }
+      markBlockOnPage(block)
+      const availH = Math.min(imgBoxH, bottomY - y - 16)
+      for (const id of block.anchorIds) current.anchorIds.add(id)
+      current.items.push({
+        kind: 'image',
+        entryName: block.entryName,
+        alt: block.alt,
+        y: y + 8,
+        maxWidth: contentWidth,
+        maxHeight: Math.max(140, availH),
+      })
+      y += Math.max(160, availH) + 20
+      return blockIdx < section.blocks.length
     }
 
-    for (let blockIdx = 0; blockIdx < section.blocks.length; blockIdx++) {
-      const block = section.blocks[blockIdx]
-      if (!block) continue
-      const width = contentWidthForPage(current.index)
-
-      if (block.kind === 'divider') {
-        if (y + 38 > bottomY) nextPage()
-        markBlockOnPage(block)
-        for (const id of block.anchorIds) current.anchorIds.add(id)
-        y += 16
-        current.items.push({ kind: 'divider', y })
-        y += 26
-        continue
-      }
-
-      if (block.kind === 'image') {
-        const remaining = bottomY - y
-        const imgBoxH = Math.min(620, Math.max(260, bottomY - topY - 40))
-        if (remaining < 240 && current.items.length > 0) {
-          nextPage()
-        }
-        markBlockOnPage(block)
-        const availH = Math.min(imgBoxH, bottomY - y - 16)
-        for (const id of block.anchorIds) current.anchorIds.add(id)
-        current.items.push({
-          kind: 'image',
-          entryName: block.entryName,
-          alt: block.alt,
-          y: y + 8,
-          maxWidth: width,
-          maxHeight: Math.max(140, availH),
-        })
-        y += Math.max(160, availH) + 20
-        continue
-      }
-
-      if (block.kind === 'heading') {
-        const scale = HEADING_SCALE[block.level] ?? 1.15
-        const fontSize = Math.round(baseFontSize * scale)
-        const lh = Math.round(fontSize * 1.32)
-        const lines = wrapRuns(block.runs, width, (txt, run) =>
-          measure(txt, run, fontSize),
-        )
-        const topGap = current.items.length > 0 ? Math.round(lh * 0.45) : 0
-        const neededWithNext = topGap + lines.length * lh + bodyLineHeight * 1.4
-        if (y + neededWithNext > bottomY && current.items.length > 0) {
-          nextPage()
-        } else {
-          y += topGap
-        }
-        for (const id of block.anchorIds) current.anchorIds.add(id)
-        for (const line of lines) {
-          if (y + lh > bottomY && current.items.length > 0) nextPage()
-          markBlockOnPage(block)
-          current.items.push({
-            kind: 'line',
-            line,
-            y,
-            fontSize,
-            lineHeightPx: lh,
-            align: block.level <= 2 ? 'center' : 'left',
-            blockquote: false,
-            justify: false,
-            isHeading: true,
-          })
-          y += lh
-        }
-        y += Math.round(fontSize * 0.48)
-        continue
-      }
-
-      const isQuote = block.kind === 'blockquote'
-      const isList = block.kind === 'listItem'
-      const fontSize = isQuote ? Math.round(baseFontSize * 0.94) : baseFontSize
-      const lh = Math.round(fontSize * settings.lineHeight)
-      const indentInset = isQuote ? 38 : isList ? 44 : 0
-      const lines = wrapRuns(block.runs, width - indentInset, (txt, run) =>
+    if (block.kind === 'heading') {
+      const scale = HEADING_SCALE[block.level] ?? 1.15
+      const fontSize = Math.round(baseFontSize * scale)
+      const lh = Math.round(fontSize * 1.32)
+      const lines = wrapRuns(block.runs, contentWidth, (txt, run) =>
         measure(txt, run, fontSize),
       )
-
-      let anchored = false
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i]
-        if (!line) continue
-        if (y + lh > bottomY && current.items.length > 0) {
-          nextPage()
-        }
+      const topGap = current.items.length > 0 ? Math.round(lh * 0.45) : 0
+      const neededWithNext = topGap + lines.length * lh + bodyLineHeight * 1.4
+      if (y + neededWithNext > bottomY && current.items.length > 0) {
+        nextPage()
+      } else {
+        y += topGap
+      }
+      for (const id of block.anchorIds) current.anchorIds.add(id)
+      for (const line of lines) {
+        if (y + lh > bottomY && current.items.length > 0) nextPage()
         markBlockOnPage(block)
-        if (!anchored) {
-          for (const id of block.anchorIds) current.anchorIds.add(id)
-          anchored = true
-        }
         current.items.push({
           kind: 'line',
           line,
           y,
           fontSize,
           lineHeightPx: lh,
-          align: 'left',
-          blockquote: isQuote,
-          marker: isList && i === 0 ? block.marker : undefined,
-          justify: !isQuote && !isList && settings.justify,
-          isHeading: false,
+          align: block.level <= 2 ? 'center' : 'left',
+          blockquote: false,
+          justify: false,
+          isHeading: true,
         })
         y += lh
       }
-      y += Math.round(lh * (isList ? 0.25 : 0.45))
+      y += Math.round(fontSize * 0.48)
+      return blockIdx < section.blocks.length
     }
 
+    const isQuote = block.kind === 'blockquote'
+    const isList = block.kind === 'listItem'
+    const fontSize = isQuote ? Math.round(baseFontSize * 0.94) : baseFontSize
+    const lh = Math.round(fontSize * settings.lineHeight)
+    const indentInset = isQuote ? 38 : isList ? 44 : 0
+    const lines = wrapRuns(block.runs, contentWidth - indentInset, (txt, run) =>
+      measure(txt, run, fontSize),
+    )
+
+    let anchored = false
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i]
+      if (!line) continue
+      if (y + lh > bottomY && current.items.length > 0) {
+        nextPage()
+      }
+      markBlockOnPage(block)
+      if (!anchored) {
+        for (const id of block.anchorIds) current.anchorIds.add(id)
+        anchored = true
+      }
+      current.items.push({
+        kind: 'line',
+        line,
+        y,
+        fontSize,
+        lineHeightPx: lh,
+        align: 'left',
+        blockquote: isQuote,
+        marker: isList && i === 0 ? block.marker : undefined,
+        justify: !isQuote && !isList && settings.justify,
+        isHeading: false,
+      })
+      y += lh
+    }
+    y += Math.round(lh * (isList ? 0.25 : 0.45))
+    return blockIdx < section.blocks.length
+  }
+
+  const finalize = () => {
     const sectionPageCount = pages.length - sectionPageStart
     let sectionCharCursor = 0
     for (let offset = 0; offset < sectionPageCount; offset++) {
@@ -965,6 +1016,17 @@ export function paginateBlocks(
     }
   }
 
+  return { nextBlock, finalize }
+}
+
+function finalizePagination(
+  state: PaginationState,
+  fallbackTitle: string,
+): {
+  pages: BookPage[]
+  sectionStartPages: Map<number, number>
+} {
+  const { pages, sectionStartPages, baseFontSize, pageHeight, measure } = state
   if (pages.length === 0) {
     pages.push({
       index: 0,
@@ -1008,7 +1070,7 @@ export function paginateBlocks(
             spaceCount: 0,
             isLastInParagraph: true,
           },
-          y: Math.round(PAGE_HEIGHT * 0.42),
+          y: Math.round(pageHeight * 0.42),
           fontSize: Math.round(baseFontSize * 1.4),
           lineHeightPx: Math.round(baseFontSize * 1.8),
           align: 'center',
@@ -1019,8 +1081,27 @@ export function paginateBlocks(
       ],
     })
   }
-
   return { pages, sectionStartPages }
+}
+
+export function paginateBlocks(
+  sections: readonly SectionBlocksInput[],
+  metrics: LayoutMetrics,
+  fallbackTitle: string,
+): {
+  pages: BookPage[]
+  sectionStartPages: Map<number, number>
+} {
+  const state = createPaginationState(metrics)
+  for (const section of sections) {
+    const paginator = createSectionPaginator(state, section)
+    if (!paginator) continue
+    while (paginator.nextBlock()) {
+      // synchronous pagination
+    }
+    paginator.finalize()
+  }
+  return finalizePagination(state, fallbackTitle)
 }
 
 function buildTocMap(toc: readonly TocItem[] | undefined): Map<string, string> {
@@ -1042,7 +1123,29 @@ function buildTocMap(toc: readonly TocItem[] | undefined): Map<string, string> {
   return map
 }
 
-function yieldFrame(): Promise<void> {
+function yieldFrame(preferRaf = false): Promise<void> {
+  if (
+    preferRaf &&
+    typeof requestAnimationFrame === 'function' &&
+    (typeof document === 'undefined' || document.visibilityState !== 'hidden')
+  ) {
+    return new Promise((resolve) => {
+      let settled = false
+      let rafId = 0
+      const timerId = setTimeout(() => {
+        if (settled) return
+        settled = true
+        if (rafId) cancelAnimationFrame(rafId)
+        resolve()
+      }, 34)
+      rafId = requestAnimationFrame(() => {
+        if (settled) return
+        settled = true
+        clearTimeout(timerId)
+        resolve()
+      })
+    })
+  }
   return new Promise((resolve) => {
     setTimeout(resolve, 0)
   })
@@ -1092,10 +1195,19 @@ export async function paginateEpub(
     title: string
     settings: ReaderSettings
     isDark: boolean
+    pageHeight?: number
+    smoothYield?: boolean | undefined
     signal?: AbortSignal | undefined
   },
 ): Promise<PaginatedBook> {
-  const { title, settings, isDark, signal } = options
+  const {
+    title,
+    settings,
+    isDark,
+    signal,
+    smoothYield = false,
+    pageHeight = PAGE_HEIGHT,
+  } = options
   await ensureFontsReady(settings.font)
   if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
 
@@ -1106,9 +1218,25 @@ export async function paginateEpub(
   const measureCtx = measureCanvas.getContext('2d')
   if (!measureCtx) throw new Error('2D Canvas context unavailable')
 
+  let lastFontSpec = ''
+  const widthCaches = new Map<string, Map<string, number>>()
   const measure = (text: string, run: InlineRun, fontSize: number): number => {
-    measureCtx.font = canvasFontSpec(run, fontSize, fontFamily)
-    return measureCtx.measureText(text).width
+    const spec = canvasFontSpec(run, fontSize, fontFamily)
+    let fontCache = widthCaches.get(spec)
+    if (fontCache) {
+      const cached = fontCache.get(text)
+      if (cached !== undefined) return cached
+    } else {
+      fontCache = new Map<string, number>()
+      widthCaches.set(spec, fontCache)
+    }
+    if (spec !== lastFontSpec) {
+      measureCtx.font = spec
+      lastFontSpec = spec
+    }
+    const width = measureCtx.measureText(text).width
+    if (fontCache.size < 8192) fontCache.set(text, width)
+    return width
   }
 
   const tocMap = buildTocMap(book.toc)
@@ -1119,13 +1247,16 @@ export async function paginateEpub(
     ? linearIndices
     : book.sections.map((section, index) => ({ section, index }))
 
+  const budgetMs = smoothYield ? 5 : 14
+  let sliceStart = performance.now()
   const extractedSections: SectionBlocksInput[] = []
   let activeLabel = title
   for (let i = 0; i < targets.length; i++) {
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
-    if (i > 0 && i % 8 === 0) {
-      await yieldFrame()
+    if (i > 0 && performance.now() - sliceStart >= budgetMs) {
+      await yieldFrame(smoothYield)
       if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+      sliceStart = performance.now()
     }
     const target = targets[i]
     if (!target) continue
@@ -1149,9 +1280,39 @@ export async function paginateEpub(
 
   if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
 
-  const { pages, sectionStartPages } = paginateBlocks(
-    extractedSections,
-    { settings, measure },
+  const paginationState = createPaginationState({
+    settings,
+    measure,
+    pageHeight,
+  })
+  sliceStart = performance.now()
+  for (let s = 0; s < extractedSections.length; s++) {
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+    const section = extractedSections[s]
+    if (!section) continue
+    const paginator = createSectionPaginator(paginationState, section)
+    if (!paginator) continue
+    let processed = 0
+    while (paginator.nextBlock()) {
+      processed++
+      if (processed % 24 === 0 && performance.now() - sliceStart >= budgetMs) {
+        await yieldFrame(smoothYield)
+        if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+        sliceStart = performance.now()
+      }
+    }
+    paginator.finalize()
+    if (
+      s + 1 < extractedSections.length &&
+      performance.now() - sliceStart >= budgetMs
+    ) {
+      await yieldFrame(smoothYield)
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+      sliceStart = performance.now()
+    }
+  }
+  const { pages, sectionStartPages } = finalizePagination(
+    paginationState,
     title,
   )
 
@@ -1194,7 +1355,7 @@ export async function paginateEpub(
     const page = pages[pageIndex]
     const canvas = document.createElement('canvas')
     canvas.width = PAGE_WIDTH
-    canvas.height = PAGE_HEIGHT
+    canvas.height = pageHeight
     const ctx = canvas.getContext('2d')
     if (!ctx || !page) return canvas
 
@@ -1206,17 +1367,17 @@ export async function paginateEpub(
     // Paper background + subtle warm texture & gutter shading
     const bgGrad = ctx.createRadialGradient(
       PAGE_WIDTH * 0.5,
-      PAGE_HEIGHT * 0.45,
+      pageHeight * 0.45,
       120,
       PAGE_WIDTH * 0.5,
-      PAGE_HEIGHT * 0.5,
-      PAGE_HEIGHT * 0.72,
+      pageHeight * 0.5,
+      pageHeight * 0.72,
     )
     bgGrad.addColorStop(0, colors.paper)
     bgGrad.addColorStop(0.84, colors.paper)
     bgGrad.addColorStop(1, colors.paperEdge)
     ctx.fillStyle = bgGrad
-    ctx.fillRect(0, 0, PAGE_WIDTH, PAGE_HEIGHT)
+    ctx.fillRect(0, 0, PAGE_WIDTH, pageHeight)
 
     const gutterGrad = isRightPage
       ? ctx.createLinearGradient(0, 0, 88, 0)
@@ -1225,7 +1386,22 @@ export async function paginateEpub(
     gutterGrad.addColorStop(0.45, 'rgba(32, 16, 4, 0.04)')
     gutterGrad.addColorStop(1, 'rgba(32, 16, 4, 0)')
     ctx.fillStyle = gutterGrad
-    ctx.fillRect(isRightPage ? 0 : PAGE_WIDTH - 88, 0, 88, PAGE_HEIGHT)
+    ctx.fillRect(isRightPage ? 0 : PAGE_WIDTH - 88, 0, 88, pageHeight)
+
+    // A standalone front cover fills the leaf without asymmetric text margins.
+    const first = page.items[0]
+    if (pageIndex === 0 && page.items.length === 1 && first?.kind === 'image') {
+      const img = await loadImage(first.entryName)
+      if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+        const { x, y, w, h } = fitCover(
+          img.naturalWidth,
+          img.naturalHeight,
+          pageHeight,
+        )
+        ctx.drawImage(img, x, y, w, h)
+        return canvas
+      }
+    }
 
     // Running header & footer
     ctx.textBaseline = 'alphabetic'
@@ -1247,7 +1423,7 @@ export async function paginateEpub(
     ctx.font = `500 23px ${fontFamily}`
     ctx.textAlign = 'center'
     ctx.fillStyle = colors.muted
-    ctx.fillText(String(pageIndex + 1), PAGE_WIDTH / 2, PAGE_HEIGHT - 52)
+    ctx.fillText(String(pageIndex + 1), PAGE_WIDTH / 2, pageHeight - 52)
 
     // Page content
     ctx.textBaseline = 'top'

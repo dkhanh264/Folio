@@ -25,6 +25,8 @@ export interface FolioOptions {
   renderPage: (index: number) => PageSurface | Promise<PageSurface>
   initial?: number
   single?: boolean
+  pageAspect?: number
+  onCenterTap?: () => void
   startClosed?: boolean
   bookmarks?: number[]
   volume?: number
@@ -60,4 +62,5 @@ export interface FolioReader {
   setSingle(force: boolean): void
   destroy(): void
 }
+export function preloadModel(modelURL?: string): Promise<void>
 export function mountBook(host: HTMLElement, options: FolioOptions): Promise<FolioReader>

@@ -4,6 +4,10 @@ import * as T from './vendor/three.module.min.js';
 const H=208/148, B=H/2, PI=Math.PI;
 const clamp=(a,l=0,h=1)=>Math.max(l,Math.min(h,a));
 const ease=t=>t*t*(3-2*t);
+function smin(a,b,k){
+  const h=clamp(.5+.5*(b-a)/k,0,1);
+  return b*(1-h)+a*h-k*h*(1-h);
+}
 
 // Solve s - R sin(s/R) = displacement. After the semicircle the leaf
 // runs back along the other face. The map preserves lengths along the paper.
@@ -20,7 +24,10 @@ export function foldAt(t,grip,tilt=.19){
   const {x,y,dy}=grip;
   const dx=2*x*t;
   const wave=Math.max(0,Math.sin(PI*t));
-  const r=Math.min(.135*Math.pow(wave,.72)+.012*Math.min(1,wave*10),.605*x*(1-t));
+  const peel=.28+.72*ease(clamp(t/.14));
+  const targetR=.142*Math.pow(wave,.88)*peel;
+  const cap=.605*x*(1-t);
+  const r=Math.max(0,Math.min(cap,smin(targetR,cap,.018)));
   if(t<=0||t>=1)return {nx:1,ny:0,k:1-t,r:0,extent:1};
   // A small inward bias makes the gripped corner lead even on a horizontal pull.
   const lift=2*r;
@@ -65,28 +72,10 @@ export function makeLeaf(front,back){
     geo.setAttribute('color',colors);mesh.material.vertexColors=true;
     geo.attributes.normal.setUsage(T.DynamicDrawUsage);
   }
-  const axis=new T.Vector4(),light=new T.Vector4();
-  const shadow=new T.Mesh(new T.PlaneGeometry(.296,.208),new T.ShaderMaterial({
-    transparent:true,depthWrite:false,uniforms:{axis:{value:axis},light:{value:light}},
-    vertexShader:'varying vec2 v;void main(){v=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
-    fragmentShader:`varying vec2 v;uniform vec4 axis,light;
-    void main(){
-      vec2 xy=vec2((2.*v.x-1.)*light.x+light.y,(.5-v.y)*1.405405);
-      float q=dot(axis.xy,xy)-axis.z;
-      float w=max(.008,axis.w);
-      float under=exp(-abs(q-w)*1.8/w);
-      vec2 original=xy+axis.xy*(3.141593*w-2.*q);
-      vec2 over=max(abs(original-vec2(.5,0.))-vec2(.50,.7027),vec2(0.));
-      float falloff=exp(-length(over)*4./w)*smoothstep(w*1.1,w*2.,2.*w-q);
-      gl_FragColor=vec4(.095,.045,.012,light.z*(.27*under+.19*falloff));
-    }`
-  }));
-  shadow.rotation.x=-PI/2;shadow.position.y=.0326;
   const normal=grid.attributes.normal,opposite=other.attributes.normal;
   function update(turn,balance,one){
     const {t,dir,grip}=turn;
     const {nx,ny,k,r}=foldAt(t,grip,.226),offset=one&&dir<0?1:0;
-    axis.set(nx,ny,k,r);light.set(dir,offset,clamp(12*r),0);
     for(let i=0;i<uv.count;i++){
       const u=uv.getX(i),v=(uv.getY(i)-.5)*H;
       const s=nx*u+ny*v-k;
@@ -109,7 +98,7 @@ export function makeLeaf(front,back){
     for(let i=0;i<normal.array.length;i++)opposite.array[i]=-normal.array[i];
     opposite.needsUpdate=true;
   }
-  return {shadow,update};
+  return {update};
 }
 
 // Canvas uses the same cylinder as WebGL. Rotate the print into the fold's
@@ -155,13 +144,6 @@ export function makeCanvasLeaf(){
       g.drawImage(tex,sx,0,sw,dim,0,0,Math.abs(dx)+.76,dim/scale);
       g.restore();
     }
-    // A soft cast shadow follows the outside of the bend.
-    if(r>.001){
-      g.save();g.rotate(-angle);g.beginPath();g.rect(one?0:-w,-h*.50,one?w:2*w,h);g.clip();g.rotate(angle);
-      const grad=g.createLinearGradient((k-r)*w,0,(k+2.6*r)*w,0);
-      grad.addColorStop(0,'#32160400');grad.addColorStop(.56,'#32160459');grad.addColorStop(1,'#32160400');
-      g.fillStyle=grad;g.fillRect((k-r)*w,-2*h,3.6*r*w,4*h);g.restore();
-    }
     texture(false);
     if(k>qmin)g.drawImage(tex,0,0,(k-qmin)*unit,dim,qmin*w,bmin*w,(k-qmin)*w+.6,dim/scale);
     const max=extent-k,split=(PI/2-Math.atan(.18*ny))*r;
@@ -177,7 +159,7 @@ export function makeCanvasLeaf(){
       const left=k*w,right=project(Math.min(max,split))[0];
       if(right>left+.01){
         const grad=g.createLinearGradient(left,0,right,0);
-        grad.addColorStop(0,'#4a1e0000');grad.addColorStop(.46,'#fff6c944');grad.addColorStop(1,'#45160178');
+        grad.addColorStop(0,'#4a1e0000');grad.addColorStop(.46,'#fff6c944');grad.addColorStop(1,'#45160138');
         g.save();g.beginPath();
         for(let j=0;j<=24;j++){
           const q=k+(right/w-k)*j/24;
