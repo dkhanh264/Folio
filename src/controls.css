@@ -1,0 +1,230 @@
+/* Shared Material controls. Connected button groups round off the selected item. */
+.status-pills,
+.segmented-control,
+.book3d-faces {
+  gap: 3px;
+}
+.status-pill,
+.segmented-option,
+.book3d-face-btn {
+  position: relative;
+  color: var(--md-on-secondary-container);
+  background: var(--md-secondary-container);
+  border-radius: var(--radius-xs);
+  transition:
+    background-color var(--md-effects),
+    color var(--md-effects),
+    border-radius var(--md-spatial),
+    font-weight var(--md-effects);
+}
+:is(.status-pill, .segmented-option, .book3d-face-btn):first-child {
+  border-start-start-radius: 2rem;
+  border-end-start-radius: 2rem;
+}
+:is(.status-pill, .segmented-option, .book3d-face-btn):last-child {
+  border-end-end-radius: 2rem;
+  border-start-end-radius: 2rem;
+}
+:is(.status-pill, .segmented-option, .book3d-face-btn):hover {
+  background: color-mix(in srgb, var(--ink) 8%, var(--md-secondary-container));
+}
+:is(.status-pill, .segmented-option, .book3d-face-btn)[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-radius: 2rem;
+  font-weight: 690;
+}
+:is(.status-pill, .segmented-option, .book3d-face-btn):active {
+  border-radius: 12px;
+}
+:is(.status-pill, .segmented-option, .book3d-face-btn):focus-visible {
+  outline-offset: -4px;
+  outline-color: currentColor;
+}
+
+.editor-form :is(input:not([type='checkbox']), select),
+.reader-options select,
+.reader-note-form textarea,
+.reader-search input,
+.voice-search {
+  min-height: 3rem;
+  padding: 0.625rem 0.9rem;
+  background: var(--md-lowest);
+  color: var(--ink);
+  font-size: 0.95rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+}
+.reader-search input,
+.voice-search {
+  border-radius: 2rem;
+  border-color: transparent;
+  padding: 0.2rem 1rem;
+  background: var(--md-highest);
+}
+.voice-search:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
+}
+.editor-form :is(input:not([type='checkbox']), select):focus,
+.reader-options select:focus,
+.reader-note-form textarea:focus,
+.reader-search input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.editor-form label > :is(input, select) {
+  font-weight: 450;
+}
+.collection-chip {
+  border-radius: 0.7rem;
+  min-height: 2.5rem;
+  font-size: 0.9rem;
+}
+.library-dialog .icon-button,
+.reader-panel-header .icon-button,
+.reader-toolbar .reader-back,
+.reader-footer .reader-arrow,
+.reader-shell .reader-reveal {
+  background: var(--md-secondary-container);
+  border: 0;
+  border-radius: var(--radius-full);
+  color: var(--md-on-secondary-container);
+  opacity: 1;
+}
+.library-dialog .icon-button:hover,
+.reader-panel-header .icon-button:hover,
+.reader-toolbar .reader-back:hover,
+.reader-footer .reader-arrow:hover,
+.reader-shell .reader-reveal:hover {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.import-status,
+.reader-annotation-feedback {
+  background: var(--md-inverse-surface);
+  color: var(--md-inverse-on-surface);
+  border: none;
+  box-shadow: var(--shadow-sm);
+  border-radius: var(--radius-md);
+}
+.import-status :is(.muted, .icon-button, .text-button),
+.reader-annotation-feedback .text-button {
+  color: inherit;
+}
+.import-status .status-icon {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.import-status[data-error='true'],
+.load-error,
+.delete-confirm {
+  background: var(--danger-soft);
+  color: var(--ink);
+  border: 0;
+}
+.import-status[data-error='true'] .status-icon {
+  color: var(--danger-soft);
+}
+.import-status progress::-webkit-progress-bar {
+  background: var(--md-outline);
+}
+.import-status progress::-webkit-progress-value {
+  background: var(--accent-soft);
+  border-radius: var(--radius-full);
+}
+.folio-icon {
+  flex: none;
+  vertical-align: middle;
+}
+:is([aria-current='page'], [aria-expanded='true'], [aria-pressed='true'])
+  .folio-tint {
+  fill-opacity: 0.45;
+}
+.folio-tint {
+  transition: fill-opacity var(--md-effects);
+}
+/* A clipped state layer leaves focus rings and button hit boxes intact. */
+:is(
+  .button,
+  .icon-button,
+  .book3d-pill,
+  .audio-tools button,
+  .voice-play,
+  .voice-use,
+  .selection-action
+) {
+  position: relative;
+  transition:
+    background-color var(--md-effects),
+    color var(--md-effects),
+    border-radius var(--md-spatial),
+    transform var(--md-spatial),
+    opacity var(--md-effects);
+}
+:where(
+  .button,
+  .icon-button,
+  .book3d-pill,
+  .audio-tools button,
+  .voice-play,
+  .voice-use,
+  .selection-action,
+  .status-pill,
+  .book3d-face-btn,
+  .segmented-option
+)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: currentColor;
+  opacity: 0;
+  clip-path: circle(75% at center);
+  transition:
+    opacity 280ms ease,
+    clip-path 320ms var(--md-standard);
+}
+:where(
+    .button,
+    .icon-button,
+    .book3d-pill,
+    .audio-tools button,
+    .voice-play,
+    .voice-use,
+    .selection-action,
+    .status-pill,
+    .book3d-face-btn,
+    .segmented-option
+  ):active:not(:disabled)::after {
+  opacity: 0.14;
+  clip-path: circle(38% at center);
+  transition:
+    opacity 70ms ease,
+    clip-path 100ms ease;
+}
+:is(.button, .icon-button, .book3d-pill):active:not(:disabled) {
+  border-radius: 0.75rem;
+  transform: scale(0.95);
+}
+/* Keep app feedback immediate when either motion preference is disabled. */
+.reader-shell[data-animate='false'] *,
+.reader-shell[data-animate='false'] *::before,
+.reader-shell[data-animate='false'] *::after,
+.library-player[data-animate='false'] *,
+.library-player[data-animate='false'] *::after {
+  transition: none !important;
+  animation: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.app-shell, .library-player, .reader-shell) *,
+  :is(.app-shell, .library-player, .reader-shell) *::before,
+  :is(.app-shell, .library-player, .reader-shell) *::after {
+    transition-duration: 0s !important;
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}

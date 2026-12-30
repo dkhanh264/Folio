@@ -1,4 +1,5 @@
 import { Overlayer } from '../../vendor/foliate-js/overlayer.js'
+import { prepareSentenceBoundaries } from '../../vendor/foliate-js/tts.js'
 import type {
   DrawAnnotationEvent,
   Relocation,
@@ -6,7 +7,9 @@ import type {
 } from '../../vendor/foliate-js/view.js'
 import { errorKey, speechApi } from '../ipc'
 import { isAndroid } from '../useAndroidBack'
+import { defaultVoice, sampleFile, VoiceSamples } from './voiceSamples'
 import type {
+  Delivery,
   SpeechBatch,
   SpeechEvent,
   SpeechOptions,
@@ -26,23 +29,33 @@ const markId = 'folio-narration'
 const wordId = 'folio-narration-word'
 
 const voicePreference = 'folio.readingVoice'
-const defaultVoice = 'zerotts:int8:maichi'
+const ratePreference = 'folio.readingRate'
+export const readingRates = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]
+const expressionPreference = 'folio.expressiveDialogue'
 
 export function defaultNarrationOptions(): NarrationOptions {
   let voiceId = defaultVoice
+  let rate = 1
+  let expressiveDialogue = true
   try {
+    const storedRate = Number(localStorage.getItem(ratePreference))
+    if (readingRates.includes(storedRate)) rate = storedRate
+    expressiveDialogue = localStorage.getItem(expressionPreference) !== 'false'
     const storedVoice = localStorage.getItem(voicePreference)
     if (
       storedVoice &&
-      /^(android:|zerotts:int8:|vieneu:v3(turbo|nano):)/.test(storedVoice)
+      /^(android:|vina:micro:|zerotts:int8:|vieneu:v3(turbo|nano):)/.test(
+        storedVoice,
+      )
     )
       voiceId = storedVoice
   } catch {
     // The selection still works for this reader if storage is unavailable.
   }
   return {
-    rate: 1,
+    rate,
     voiceId,
+    expressiveDialogue,
     stopAfterMinutes: null,
     follow: true,
     stopAtChapter: false,
@@ -50,6 +63,7 @@ export function defaultNarrationOptions(): NarrationOptions {
 }
 
 export interface NarrationOptions extends SpeechOptions {
+  expressiveDialogue: boolean
   follow: boolean
   stopAtChapter: boolean
 }
@@ -59,6 +73,7 @@ export interface NarrationState {
   sentence: ReaderSentence | null
   voice: SpeechVoice | null
   error: string | null
+  progress?: { index: number; total: number } | undefined
 }
 
 export const idleNarration: NarrationState = {
@@ -72,6 +87,7 @@ function playbackChanged(previous: NarrationOptions, next: NarrationOptions) {
   return (
     previous.rate !== next.rate ||
     previous.voiceId !== next.voiceId ||
+    previous.expressiveDialogue !== next.expressiveDialogue ||
     previous.stopAfterMinutes !== next.stopAfterMinutes ||
     previous.stopAtChapter !== next.stopAtChapter
   )
@@ -81,17 +97,26 @@ type NarrationSource =
   | { type: 'book'; cfi: string | undefined; section: number }
   | { type: 'preview' }
 
+interface ClipRange {
+  sentence: ReaderSentence
+  // UTF-16 offsets in the synthesized text and in the original sentence.
+  clipStart: number
+  sourceStart: number
+}
+
 interface Run {
   id: string
   lifetime: AbortController
   options: NarrationOptions
   chapters: Map<number, Promise<ReaderSentence[]>>
-  sentences: Map<string, { sentence: ReaderSentence; offset: number }>
+  sentences: Map<string, ClipRange[]>
   iterator: AsyncGenerator<SpeechBatch> | null
   source: NarrationSource
   ready: boolean
   feeding: boolean
   pendingFeed: boolean
+  activeClip?: string
+  wordRevision: number
   stopControl: 'cancel' | 'stop'
 }
 
@@ -107,32 +132,173 @@ function newRun(options: NarrationOptions, source: NarrationSource): Run {
     ready: false,
     feeding: false,
     pendingFeed: false,
+    wordRevision: 0,
     stopControl: 'cancel',
   }
 }
 
-function openingEnd(source: string, offset: number, limit: number) {
-  let end = source.length
-  if (end - offset > limit + 12) {
-    const head = source.slice(offset, offset + limit + 1)
-    const clause = Math.max(
-      ...Array.from(head.matchAll(/[,;:!?—] /g), (m) => m.index + 1),
-    )
-    const split = clause >= 28 ? clause : head.lastIndexOf(' ')
+function clipEnd(source: string, offset: number, limit: number) {
+  if (source.length - offset <= limit + 12) return source.length
+  // Look slightly beyond the target for a natural breath. Avoid stranding
+  // a title, a number or a short final phrase in a separate clip.
+  const head = source.slice(
+    offset,
+    Math.min(offset + limit + 17, source.length - 12),
+  )
+  const minimum = Math.floor(limit * 0.43)
+  let clause = -1
+  let fallback = -1
+  for (
+    let i = head.lastIndexOf(' ');
+    i >= minimum;
+    i = head.lastIndexOf(' ', i - 1)
+  ) {
+    const left = head.slice(0, i)
+    if (!/[\p{L}\p{N}]/u.test(left)) break
+    if (!/[\p{L}\p{N}]/u.test(source.slice(offset + i, offset + i + 48)))
+      continue
+    if (/[,;:!?…—–]["'”’»)\]]*$/u.test(left)) return offset + i
     if (
-      split >= 28 &&
-      /[\p{L}\p{N}]/u.test(head.slice(0, split)) &&
-      /[\p{L}\p{N}]/u.test(source.slice(offset + split))
+      clause < 0 &&
+      /^(?:nhưng|rồi|bởi vì|vì thế|trong khi|cho đến khi|để rồi|thế nên|vậy mà) /iu.test(
+        source.slice(offset + i + 1, offset + i + 18),
+      )
     )
-      end = offset + split
+      clause = i
+    if (
+      fallback < 0 &&
+      i <= limit &&
+      !/(?:^|\s)(?:N\.?\s*X\.?\s*B|PGS|GS|TS|ThS|BS|TP|ĐH|ngày|năm|chương|phần|\d[\d.,:/-]*)\.?$/iu.test(
+        left,
+      )
+    )
+      fallback = i
   }
-  return end
+  // Allow a little more synthesis time to finish a continuous thought.
+  if (source.length - offset <= limit + 32) return source.length
+  if (clause >= 0) return offset + clause
+  return fallback < 0 ? source.length : offset + fallback
+}
+
+function pauseAfter(text: string, paragraphEnd: boolean, next = '') {
+  const tail = text.replace(/["'”’»)\]]+$/u, '')
+  // A short exchange needs less recovery time than a long narrative line.
+  const breath = Math.min(90, tail.split(' ').length * 5)
+  if (/(?:…|\.{3})$/u.test(tail)) return (paragraphEnd ? 445 : 350) + breath
+  if (tail.endsWith(':')) return 140
+  if (speechStart.test(next) && /[?!！？]$/u.test(tail)) return 220 + breath
+  if (paragraphEnd) return (/[.?!。！？]$/u.test(tail) ? 315 : 375) + breath
+  if (/[?!！？]$/u.test(tail)) return 235 + breath
+  if (/[.。]$/u.test(tail)) return 175 + breath
+  if (/[;—–]$/u.test(tail)) return 150
+  if (tail.endsWith(',')) return 100
+  return 45
+}
+
+const speechStart = /^(?:[“«„"]|[—–-]\s)/u
+function narrative(text: string) {
+  return (
+    /[^.]\.$/u.test(text) &&
+    !speechStart.test(text) &&
+    !/[“”«»"…?!]|:\s[—–-]/u.test(text)
+  )
+}
+
+// Give the model real sentence context. Keep short groups so the first
+// audio arrives quickly and later groups can be made during playback.
+function narrationGroup(
+  chapter: ReaderSentence[],
+  index: number,
+  limit: number,
+) {
+  const first = chapter[index]!
+  let text = first.text
+  if (!narrative(text) || text.length >= limit) return
+  const ranges: ClipRange[] = [
+    { sentence: first, clipStart: 0, sourceStart: 0 },
+  ]
+  for (let i = index + 1; i < Math.min(index + 3, chapter.length); i++) {
+    const sentence = chapter[i]!
+    if (
+      sentence.paragraph !== first.paragraph ||
+      !narrative(sentence.text) ||
+      text.length + 1 + sentence.text.length > limit
+    )
+      break
+    ranges.push({ sentence, clipStart: text.length + 1, sourceStart: 0 })
+    text += ' ' + sentence.text
+  }
+  if (ranges.length > 1) return { text, ranges }
+}
+const speechTag =
+  /(?:thì thầm|nói khẽ|hỏi khẽ|nói nhỏ|khẽ nói|khẽ hỏi|thủ thỉ|lẩm bẩm|thều thào|nức nở)/iu
+const loudTag =
+  /(?<!\p{L})(?:reo lên|reo to|quát|hét|gào|thét|kêu to|gọi lớn|lớn tiếng)(?!\p{L})/iu
+
+// Keep the printed sentence intact. Only separate the audio at explicit
+// dialogue boundaries, retaining the quotes and all original UTF-16 offsets.
+function dialogueParts(
+  source: string,
+  previous: string,
+): { offset: number; text: string; delivery?: Delivery; speaker?: string }[] {
+  const lead = source.match(/:\s(?=[“«„"]|[—–-]\s)/u)
+  const start =
+    lead?.index !== undefined &&
+    /[\p{L}\p{N}]/u.test(source.slice(0, lead.index))
+      ? lead.index + 2
+      : 0
+  const line = source.slice(start)
+  if (!speechStart.test(line) || !/[\p{L}\p{N}]/u.test(line))
+    return [{ offset: 0, text: source }]
+  const tag = /(?:[”»"](?:[,;])?|[.!?…,]) (?=(?:[—–-] )?\p{Ll})/gu
+  const split = Array.from(line.matchAll(tag)).find(
+    (m) =>
+      /[”»"]/u.test(m[0]) || /^[—–-] /u.test(line.slice(m.index + m[0].length)),
+  )
+  const end = split ? start + split.index + split[0].length - 1 : source.length
+  if (!/[\p{L}\p{N}]/u.test(source.slice(start, end)))
+    return [{ offset: 0, text: source }]
+  const leadText = start
+    ? source.slice(0, start - 1)
+    : previous.endsWith(':')
+      ? previous
+      : ''
+  const after = source.slice(end + 1)
+  const context = leadText + ' ' + after
+  // Only identify a speaker next to a speech verb. A name inside the
+  // quotation is often the person being addressed.
+  const speaker = context
+    .trim()
+    .match(
+      /^(?:[—–-]\s*)?([\p{L}]+(?:\s+\p{Lu}[\p{L}]*){0,2})\s+(?:khẽ\s+)?(?:nói|hỏi|đáp|trả lời|thì thầm|reo|gọi|bảo|kể|quát)(?!\p{L})/u,
+    )?.[1]
+    ?.toLowerCase()
+  const delivery: Delivery = speechTag.test(context)
+    ? 'soft'
+    : loudTag.test(context)
+      ? 'strong'
+      : 'dialogue'
+  return [
+    ...(start ? [{ offset: 0, text: leadText }] : []),
+    {
+      offset: start,
+      text: source.slice(start, end),
+      delivery,
+      ...(speaker && { speaker }),
+    },
+    ...(after ? [{ offset: end + 1, text: after }] : []),
+  ]
+}
+
+function expression(options: NarrationOptions, delivery?: Delivery) {
+  if (!options.expressiveDialogue) return { delivery: 'neutral' as const }
+  return delivery ? { delivery } : {}
 }
 
 // The 3D view has no foliate text ranges. It can prime the worker using
 // the visible text, but only an exact voice/text cache hit can be replayed.
 export function prepare3DPage(page: string, options: NarrationOptions) {
-  if (isAndroid || !page || !/^(zerotts:|vieneu:)/.test(options.voiceId ?? ''))
+  if (!page || !/^(vina:micro:|zerotts:|vieneu:)/.test(options.voiceId ?? ''))
     return
   let timer: ReturnType<typeof setTimeout> | undefined
   let session: string | undefined
@@ -148,8 +314,15 @@ export function prepare3DPage(page: string, options: NarrationOptions) {
     timer = setTimeout(() => {
       if (document.hidden || session) return
       const head = page.slice(0, 480)
-      const first = head.match(/^[^.!?。！？]*[.!?。！？]*/u)?.[0]?.trim() ?? ''
-      const text = first.slice(0, openingEnd(first, 0, 64))
+      const masked = prepareSentenceBoundaries(head, 'vi')
+      const boundary = new Intl.Segmenter('vi', { granularity: 'sentence' })
+        .segment(masked)
+        .containing(0)
+      const first = head.slice(0, boundary?.segment.length).trim()
+      const part = dialogueParts(first, '')[0]!.text
+      const text = isAndroid
+        ? part.slice(0, 112).replace(/[\uD800-\uDBFF]$/, '')
+        : part.slice(0, clipEnd(part, 0, 72))
       if (!/[\p{L}\p{N}]/u.test(text) || text.length > 112) return
       const id = crypto.randomUUID()
       session = id
@@ -173,8 +346,8 @@ export function prepare3DPage(page: string, options: NarrationOptions) {
   }
 }
 
-// Android splits audio inside its player. The other players consume a full
-// waveform per request, so split just the opening at a clause or word boundary.
+// Android splits audio inside its player. Elsewhere keep the opening short
+// and bound later clips so a long sentence doesn't stall the whole queue.
 // Keep offsets in UTF-16 for word highlights in the original EPUB sentence.
 function* speechParts(
   run: Run,
@@ -183,26 +356,93 @@ function* speechParts(
   opening: boolean,
 ) {
   let remaining = opening && !isAndroid ? openingSentenceCount : 0
+  const speakers = new Map<string, Delivery>()
+  let turn: Delivery | undefined
   for (let i = start; i < chapter.length; i++) {
     const sentence = chapter[i]!
-    let offset = 0
-    const source = sentence.text
-    do {
-      let end = source.length
-      if (remaining > 0) {
-        const limit = remaining === openingSentenceCount ? 64 : 112
-        remaining--
-        end = openingEnd(source, offset, limit)
+    const previous = chapter[i - 1]
+    const continuing =
+      turn &&
+      previous?.paragraph === sentence.paragraph &&
+      !/[”»"]$/u.test(previous.text) &&
+      !previous.text.endsWith(':') &&
+      !speechStart.test(sentence.text)
+    const parts = dialogueParts(sentence.text, previous?.text ?? '')
+    const line = parts.find((part) => part.delivery)
+    if (line) {
+      const speaker = line.speaker
+      turn =
+        (speaker && speakers.get(speaker)) ||
+        (turn === 'dialogue' || (!turn && speaker && speakers.size % 2)
+          ? 'reply'
+          : 'dialogue')
+      if (speaker) speakers.set(speaker, turn)
+      if (line.delivery === 'dialogue') line.delivery = turn
+      if (parts.at(-1) !== line) turn = undefined
+    } else if (continuing && turn) {
+      parts[0]!.delivery = turn
+    } else {
+      turn = undefined
+    }
+    const limit =
+      remaining === openingSentenceCount ? 72 : remaining ? 108 : 156
+    const group =
+      turn || (isAndroid && run.options.voiceId?.startsWith('android:'))
+        ? undefined
+        : narrationGroup(chapter, i, isAndroid ? 76 : limit)
+    if (group) {
+      if (remaining) remaining--
+      run.sentences.set(sentence.id, group.ranges)
+      i += group.ranges.length - 1
+      const next = chapter[i + 1]
+      yield {
+        id: sentence.id,
+        text: group.text,
+        pauseMs: pauseAfter(
+          group.text,
+          next?.paragraph !== sentence.paragraph,
+          next?.text,
+        ),
       }
-      const id = offset ? sentence.id + '#' + offset : sentence.id
-      run.sentences.set(id, { sentence, offset })
-      yield { id, text: source.slice(offset, end) }
-      offset = end + 1
-    } while (offset < source.length)
+      continue
+    }
+    for (const part of parts) {
+      let local = 0
+      const source = part.text
+      do {
+        const limit =
+          remaining === openingSentenceCount ? 64 : remaining ? 112 : 180
+        if (remaining) remaining--
+        const end = isAndroid ? source.length : clipEnd(source, local, limit)
+        const offset = part.offset + local
+        const id = offset ? sentence.id + '#' + offset : sentence.id
+        run.sentences.set(id, [{ sentence, sourceStart: offset, clipStart: 0 }])
+        const text = source.slice(local, end)
+        const paragraphEnd =
+          part.offset + end === sentence.text.length &&
+          chapter[i + 1]?.paragraph !== sentence.paragraph
+        const pauseMs =
+          part.delivery &&
+          end === source.length &&
+          part.offset + end < sentence.text.length
+            ? 145
+            : pauseAfter(text, paragraphEnd, chapter[i + 1]?.text)
+        yield {
+          id,
+          text,
+          pauseMs,
+          ...expression(run.options, part.delivery),
+        }
+        local = end + 1
+      } while (local < source.length)
+    }
   }
 }
 
 export class Narrator {
+  #docked = false
+  #positions = new WeakMap<ReaderSentence, { index: number; total: number }>()
+  #samples = new VoiceSamples()
   #state = idleNarration
   #run: Run | null = null
   #lifetime = new AbortController()
@@ -222,6 +462,7 @@ export class Narrator {
     private view: View,
     private changed: (state: NarrationState) => void,
     private savePosition: (cfi: string, location: Relocation) => void,
+    private title = 'Folio',
   ) {
     const lang = view.book.metadata?.language
     this.#language = (Array.isArray(lang) ? lang[0] : lang) || 'und'
@@ -229,7 +470,15 @@ export class Narrator {
     document.addEventListener(
       'visibilitychange',
       () => {
-        if (document.hidden) this.#cancelPreparation('stop')
+        clearTimeout(this.#navigationTimer)
+        if (document.hidden) {
+          this.#cancelPreparation('stop')
+          return
+        }
+        const run = this.#run
+        const sentence = this.#state.sentence
+        if (run && sentence)
+          this.#schedule(run, () => this.#show(run, sentence))
         else this.#schedulePreparation(0)
       },
       { signal },
@@ -267,8 +516,10 @@ export class Narrator {
   }
 
   #publish(state: NarrationState) {
-    this.#state = state
-    if (!this.#lifetime.signal.aborted) this.changed(state)
+    this.#state = state.sentence
+      ? { ...state, progress: this.#positions.get(state.sentence) }
+      : state
+    if (!this.#lifetime.signal.aborted) this.changed(this.#state)
   }
 
   #nextSection(index: number, direction = 1): number | null {
@@ -291,7 +542,12 @@ export class Narrator {
       index,
       this.#language,
       run.lifetime.signal,
-    )
+    ).then((sentences) => {
+      sentences.forEach((sentence, index) =>
+        this.#positions.set(sentence, { index, total: sentences.length }),
+      )
+      return sentences
+    })
     run.chapters.set(index, loaded)
     return loaded
   }
@@ -327,7 +583,7 @@ export class Narrator {
     if (!location?.cfi || this.#run || this.#lifetime.signal.aborted) return
     if (
       document.hidden ||
-      !/^(zerotts:|vieneu:)/.test(this.#options.voiceId ?? '')
+      !/^(vina:micro:|zerotts:|vieneu:)/.test(this.#options.voiceId ?? '')
     )
       return
     const cfi = location.cfi
@@ -368,8 +624,8 @@ export class Narrator {
           run.id,
           {
             sentences: isAndroid
-              ? sentences.map(({ id, text }) => ({
-                  id,
+              ? sentences.map(({ text, ...part }) => ({
+                  ...part,
                   text: text.slice(0, 384).replace(/[\uD800-\uDBFF]$/, ''),
                 }))
               : sentences,
@@ -467,15 +723,57 @@ export class Narrator {
     }
   }
 
-  async preview(text: string) {
+  get readingBook() {
+    return this.#run?.source.type === 'book'
+  }
+
+  setDocked(docked: boolean) {
+    this.#docked = docked
+    clearTimeout(this.#navigationTimer)
+    if (docked) void this.#clearWord()
+  }
+
+  stopPreview() {
+    this.#samples.stop()
+    if (this.#run?.source.type === 'preview') this.stop()
+  }
+
+  async previewVoice(id: string, done: () => void) {
+    this.stopPreview()
+    const file = sampleFile(id)
+    if (!file) {
+      // Imported and device voices only exist on this user's machine.
+      return this.preview(
+        'Chiều hôm ấy, nắng vàng trải nhẹ trên con đường nhỏ.',
+        id,
+        done,
+      )
+    }
+    if (this.#state.status === 'loading') this.stop()
+    else if (this.#state.status === 'playing') void this.playPause()
+    return this.#samples.play(file, done)
+  }
+
+  async preview(
+    text: string,
+    voiceId = this.#options.voiceId,
+    done?: () => void,
+  ) {
     this.#cancel()
     this.#cancelPreparation('cancel')
-    const run = newRun(this.#options, { type: 'preview' })
+    const run = newRun({ ...this.#options, voiceId }, { type: 'preview' })
+    if (done)
+      run.lifetime.signal.addEventListener('abort', done, { once: true })
     this.#run = run
     this.#publish({ ...idleNarration, status: 'loading' })
     try {
       await this.#begin(run, {
-        sentences: [{ id: 'preview', text }],
+        sentences: dialogueParts(text, '').map((part, i) => ({
+          id: 'preview' + i,
+          text: part.text,
+          pauseMs: pauseAfter(part.text, true),
+          ...expression(run.options, part.delivery),
+        })),
         complete: true,
       })
     } catch (error) {
@@ -492,6 +790,7 @@ export class Narrator {
         batch,
         { rate, voiceId, stopAfterMinutes },
         (event) => this.#event(run, event),
+        run.source.type === 'book' ? this.title : null,
       )
       if (this.#run !== run) {
         await speechApi.control(run.id, run.stopControl).catch(() => undefined)
@@ -533,7 +832,9 @@ export class Narrator {
         this.#requestFeed(run)
         return
       case 'sentenceStarted': {
-        const sentence = run.sentences.get(event.id)?.sentence ?? null
+        run.activeClip = event.id
+        run.wordRevision++
+        const sentence = run.sentences.get(event.id)?.[0]?.sentence ?? null
         this.#publish({
           status: 'playing',
           sentence,
@@ -543,21 +844,37 @@ export class Narrator {
         if (sentence) {
           const location = this.view.lastLocation
           if (location) this.savePosition(sentence.id, location)
-          this.#schedule(run, () => this.#show(run, sentence))
+          if (!document.hidden)
+            this.#schedule(run, () => this.#show(run, sentence))
         }
         return
       }
       case 'wordBoundary': {
-        const part = run.sentences.get(event.id)
-        if (part)
-          this.#schedule(run, () =>
-            this.#showWord(
-              run,
-              part.sentence,
-              part.offset + event.start,
-              part.offset + event.end,
-            ),
-          )
+        if (event.id !== run.activeClip) return
+        const part = run.sentences
+          .get(event.id)
+          ?.filter((range) => range.clipStart <= event.start)
+          .at(-1)
+        if (!part) return
+        const offset = part.sourceStart - part.clipStart
+        if (this.#state.sentence !== part.sentence) {
+          this.#publish({ ...this.#state, sentence: part.sentence })
+          if (!document.hidden)
+            this.#schedule(run, () => this.#show(run, part.sentence))
+          else if (this.view.lastLocation)
+            this.savePosition(part.sentence.id, this.view.lastLocation)
+        }
+        if (document.hidden || this.#docked) return
+        const revision = ++run.wordRevision
+        this.#schedule(run, () =>
+          this.#showWord(
+            run,
+            part.sentence,
+            offset + event.start,
+            offset + event.end,
+            revision,
+          ),
+        )
         return
       }
       case 'paused':
@@ -595,7 +912,10 @@ export class Narrator {
 
   async #show(run: Run, sentence: ReaderSentence) {
     if (this.#run !== run) return
-    this.#clearWord()
+    await this.#clearWord()
+    // A long line or an attribution can continue on the next page. Let
+    // its next word drive navigation instead of going back to the start.
+    if (this.#mark === sentence.id || this.#run !== run) return
     if (this.#mark) await this.#paint(this.#mark, true)
     if (this.#run !== run) return
     const location = this.view.lastLocation
@@ -625,15 +945,22 @@ export class Narrator {
     sentence: ReaderSentence,
     start: number,
     end: number,
+    revision: number,
   ) {
-    if (this.#run !== run || this.#mark !== sentence.id) return
+    if (
+      this.#run !== run ||
+      this.#mark !== sentence.id ||
+      run.wordRevision !== revision
+    )
+      return
     const word = spokenWord(this.view, sentence, start, end)
     const location = this.view.lastLocation
     if (!word || !location) return
-    this.#clearWord()
+    // The overlayer replaces the existing mark by ID. An asynchronous
+    // delete here could erase a newer highlight after a page turn.
     const moved = this.#options.follow && !sentenceVisible(word, location.cfi)
     if (moved) await this.#follow(word)
-    if (this.#run !== run) return
+    if (this.#run !== run || run.wordRevision !== revision) return
     this.#word = word
     await this.#paint(word, false, wordId)
     const current = this.view.lastLocation
@@ -642,12 +969,14 @@ export class Narrator {
 
   #clearWord() {
     if (this.#word) {
-      void this.#paint(this.#word, true, wordId)
+      const previous = this.#word
       this.#word = null
+      return this.#paint(previous, true, wordId)
     }
   }
 
   #relocate(location: Relocation) {
+    if (document.hidden || this.#docked) return
     const run = this.#run
     if (!run) {
       if (location.reason !== 'anchor' && location.reason !== 'selection')
@@ -686,6 +1015,7 @@ export class Narrator {
   }
 
   async playPause() {
+    this.#samples.stop()
     const run = this.#run
     if (!run) return this.start()
     if (!run.ready) return
@@ -699,6 +1029,38 @@ export class Narrator {
       await speechApi.control(run.id, action)
     } catch (error) {
       this.#fail(run, errorKey(error))
+    }
+  }
+
+  async seek(index: number, section: number) {
+    const run = this.#run
+    if (!run || this.#state.sentence?.index !== section) return
+    try {
+      const chapter = await this.#chapter(run, section)
+      const sentence = chapter[index]
+      if (
+        this.#run === run &&
+        sentence &&
+        this.#state.sentence?.index === section
+      )
+        await this.start(sentence.id, section)
+    } catch (error) {
+      this.#fail(run, errorKey(error))
+    }
+  }
+
+  async playChapter(href: string) {
+    const run = this.#run
+    if (!run) return
+    try {
+      clearTimeout(this.#navigationTimer)
+      this.#following++
+      await this.view.goTo(href)
+      if (this.#run === run) await this.start(this.view.lastLocation?.cfi)
+    } catch (error) {
+      this.#fail(run, errorKey(error))
+    } finally {
+      this.#following--
     }
   }
 
@@ -733,8 +1095,19 @@ export class Narrator {
           return
         }
       }
-      const section = this.#nextSection(current.index, direction)
-      if (section !== null) await this.start(undefined, section)
+      for (
+        let section = this.#nextSection(current.index, direction);
+        section !== null;
+        section = this.#nextSection(section, direction)
+      ) {
+        const chapter = await this.#chapter(run, section)
+        if (this.#run !== run) return
+        if (!chapter.length) continue
+        const target =
+          direction < 0 && unit !== 'chapter' ? chapter.at(-1)! : chapter[0]!
+        await this.start(target.id, section)
+        return
+      }
     } catch (error) {
       this.#fail(run, errorKey(error))
     }
@@ -744,6 +1117,25 @@ export class Narrator {
     const previous = this.#options
     this.#options = options
     const voiceChanged = previous.voiceId !== options.voiceId
+    const expressionChanged =
+      previous.expressiveDialogue !== options.expressiveDialogue
+    if (previous.rate !== options.rate) {
+      try {
+        localStorage.setItem(ratePreference, String(options.rate))
+      } catch {
+        // Playback also works when local storage is unavailable.
+      }
+    }
+    if (expressionChanged) {
+      try {
+        localStorage.setItem(
+          expressionPreference,
+          String(options.expressiveDialogue),
+        )
+      } catch {
+        // Keep the setting for this reader when storage is unavailable.
+      }
+    }
     if (voiceChanged) {
       try {
         if (options.voiceId)
@@ -756,7 +1148,9 @@ export class Narrator {
     const run = this.#run
     if (
       !run &&
-      (voiceChanged || previous.stopAtChapter !== options.stopAtChapter)
+      (voiceChanged ||
+        expressionChanged ||
+        previous.stopAtChapter !== options.stopAtChapter)
     ) {
       this.#cancelPreparation('cancel')
       this.#schedulePreparation(0)
@@ -764,7 +1158,7 @@ export class Narrator {
     }
     if (!run || !playbackChanged(previous, options)) return
     if (run.source.type === 'preview') {
-      if (voiceChanged) this.stop()
+      if (voiceChanged || expressionChanged) this.stop()
     } else if (
       this.#state.status === 'playing' ||
       this.#state.status === 'loading'
@@ -789,6 +1183,7 @@ export class Narrator {
   }
 
   #cancel(control: Run['stopControl'] | null = 'cancel') {
+    this.#samples.stop()
     clearTimeout(this.#navigationTimer)
     const run = this.#run
     this.#run = null
@@ -803,7 +1198,7 @@ export class Narrator {
       void this.#paint(this.#mark, true)
       this.#mark = null
     }
-    this.#clearWord()
+    void this.#clearWord()
   }
 
   stop() {

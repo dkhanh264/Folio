@@ -24,7 +24,11 @@ impl VieNeuModel {
     pub fn describe(self, preset: &str) -> SpeechVoice {
         SpeechVoice {
             id: format!("vieneu:{}:{preset}", self.mode()),
-            name: format!("VieNeu-TTS {self:?} – {preset}"),
+            name: if self == Self::Nano && Self::Turbo.presets().contains(&preset) {
+                format!("{preset} 2")
+            } else {
+                preset.to_owned()
+            },
             language: "vi-VN".into(),
         }
     }

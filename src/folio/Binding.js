@@ -77,7 +77,7 @@ export async function prepareBinding(source,fit){
   await new Promise(resolve=>setTimeout(resolve,0));
   const back=art.back?(await prepareCover(art.back,fit)).canvas:bindingPanel(color,false);
   const spine=bindingPanel(color,true,String(art.title||'').trim());
-  return {front,back,spine,color};
+  return {front,back,spine,color,_prepared:true};
 }
 export function bindingMaterials(scene,renderer){
   const targets={'Engraved calfskin':'front','Back binding':'back','Spine leather':'spine','Worn calfskin':'color'};

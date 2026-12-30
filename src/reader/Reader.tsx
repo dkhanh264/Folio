@@ -1,4 +1,8 @@
+import { SheetHandle } from './SheetHandle'
+import { afterCoverPaint, initialBookMode } from './bookMotion'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { defaultVoice } from './voiceSamples'
 import { useTranslation } from 'react-i18next'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { isAndroid, useAndroidBack } from '../useAndroidBack'
@@ -12,6 +16,8 @@ import {
 import type { EPUB, TocItem } from '../../vendor/foliate-js/epub.js'
 import {
   AnnotationsIcon,
+  ArrowLeftIcon,
+  HideControlsIcon,
   Book3dIcon,
   BookmarkIcon,
   ChevronLeftIcon,
@@ -24,7 +30,7 @@ import {
   SlidersIcon,
   TypeIcon,
 } from '../components/Icons'
-import { errorKey, readerApi, speechApi, type VoicePack } from '../ipc'
+import { errorKey, readerApi, speechApi } from '../ipc'
 import type {
   ReaderBook,
   ReaderSettings,
@@ -38,12 +44,7 @@ import {
   type NoteEditorDraft,
 } from './AnnotationControls'
 import { bookmarkOnPage, bookmarkPage, type BookmarkPage } from './annotations'
-import {
-  applyAppearance,
-  defaultSettings,
-  isPhoneLandscape,
-  palette,
-} from './appearance'
+import { applyAppearance, defaultSettings, palette } from './appearance'
 import {
   Book3DView,
   type Book3DController,
@@ -54,10 +55,10 @@ import { loadEpub } from './epubLoader'
 import {
   advancesCover,
   coverPosition,
-  needsFrontPage,
   type OpeningTarget,
 } from './coverPosition'
-import { NarrationPlayer, NarrationSettings } from './NarrationControls'
+import { NarrationPlayer } from './NarrationPlayer'
+import { NarrationSettings } from './NarrationControls'
 import {
   defaultNarrationOptions,
   idleNarration,
@@ -65,7 +66,7 @@ import {
   prepare3DPage,
 } from './narration'
 import { DebouncedWriter } from './persistence'
-import { ContentsList, ReaderSettingsPanel } from './ReaderControls'
+import { ContentsList, rangeFill, ReaderSettingsPanel } from './ReaderControls'
 import { useReaderAnnotations } from './useReaderAnnotations'
 import './reader.css'
 
@@ -75,20 +76,18 @@ type ReaderViewMode = '3d' | 'text'
 const VIEW_MODE_KEY = 'folio/reader-view-mode'
 
 function readSavedViewMode(): ReaderViewMode {
-  const fallback =
-    isAndroid || window.innerWidth < 768 || isPhoneLandscape() ? 'text' : '3d'
+  let saved = null
   try {
-    const saved = localStorage.getItem(VIEW_MODE_KEY)
-    return saved === 'text' || saved === '3d' ? saved : fallback
+    saved = localStorage.getItem(VIEW_MODE_KEY)
   } catch {
-    return fallback
+    // Storage may be disabled.
   }
+  return initialBookMode(saved)
 }
 
 interface BookSession {
   book: EPUB
   descriptor: ReaderBook
-  coverUrl: string | null
 }
 
 interface SharedPosition {
@@ -161,19 +160,33 @@ function keyAction(event: KeyboardEvent, view: View) {
 
 export function Reader({
   selection: shelf,
+  docked,
+  libraryHandlesBack,
+  onRestore,
+  onPlaybackEnd,
   onBack,
   onReady,
   opening,
-  cover,
+  flightActive = false,
 }: {
-  selection: Pick<ShelfSelection, 'book' | 'aspect'>
-  onBack: () => void
+  selection: Pick<ShelfSelection, 'book' | 'aspect' | 'front'>
+  docked: boolean
+  libraryHandlesBack: boolean
+  onRestore: () => void
+  onPlaybackEnd: (error: string | null) => void
+  onBack: (animate: boolean, listening: boolean) => void
   onReady: (ready: OpeningTarget) => void
   opening: boolean
-  cover: Promise<string | null>
+  flightActive?: boolean
 }) {
   const { id, title } = shelf.book
+  // Renaming a book on the shelf must not recreate the active audio session.
+  const sessionTitle = useRef(title)
   const { t } = useTranslation()
+  const openingRef = useRef(opening)
+  openingRef.current = opening
+  const dockedRef = useRef(docked)
+  dockedRef.current = docked
   const target = useRef<HTMLDivElement>(null)
   const front = useRef<HTMLButtonElement>(null)
   const swipeStart = useRef<{ x: number; y: number } | null>(null)
@@ -200,12 +213,13 @@ export function Reader({
   const [reader, setReader] = useState<View | null>(null)
   const narrator = useRef<Narrator | null>(null)
   const [speech, setSpeech] = useState(idleNarration)
+  const [playerOpen, setPlayerOpen] = useState(false)
   const [voiceLibrary, setVoiceLibrary] = useState<VoiceLibrary>({
     voices: [],
-    zeroTtsDownloadable: false,
-    vieNeuDownloadable: [],
+    downloads: [],
   })
-  const [downloadBusy, setDownloadBusy] = useState<VoicePack | null>(null)
+  const [loadingVoices, setLoadingVoices] = useState(true)
+  const [downloadBusy, setDownloadBusy] = useState<string | null>(null)
   const [downloadPercent, setDownloadPercent] = useState(0)
   const [downloadError, setDownloadError] = useState<string | null>(null)
   const [speechOptions, setSpeechOptions] = useState(defaultNarrationOptions)
@@ -297,8 +311,11 @@ export function Reader({
       // Let the iframe finish sizing its image before measuring the destination.
       const frame = requestAnimationFrame(() => {
         const page = front.current?.querySelector('.book-cover')
+        const box = page?.getBoundingClientRect()
         onReady(
-          page?.getBoundingClientRect() ?? coverPosition(reader) ?? 'flat',
+          (box && box.width > 0 && box.height > 0 ? box : null) ??
+            coverPosition(reader) ??
+            'pages',
         )
       })
       return () => cancelAnimationFrame(frame)
@@ -335,7 +352,14 @@ export function Reader({
 
   useEffect(() => {
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || noteDraft) return
+      if (
+        dockedRef.current ||
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        noteDraft ||
+        document.querySelector('dialog[open]')
+      )
+        return
       if (panel) setPanel(null)
       else toggleControls()
     }
@@ -374,12 +398,35 @@ export function Reader({
     ])
   }, [flushAnnotations, positionWriter, settingsWriter])
 
+  useEffect(() => {
+    narrator.current?.setDocked(docked)
+    if (docked) setClosing(false)
+  }, [docked])
+
+  useEffect(() => {
+    if (!docked || speech.status !== 'idle') return
+    let active = true
+    const finish = (error: string | null) => {
+      if (active) onPlaybackEnd(error)
+    }
+    void flush().then(
+      () => finish(speech.error),
+      () => finish('reader.saveFailed'),
+    )
+    return () => {
+      active = false
+    }
+  }, [docked, speech.status, speech.error, onPlaybackEnd, flush])
+
   const updateVoiceLibrary = useCallback((library: VoiceLibrary) => {
     setVoiceLibrary(library)
-    const first = library.voices[0]
+    const first =
+      library.voices.find((voice) => voice.id === defaultVoice) ??
+      library.voices[0]
     if (first)
       setSpeechOptions((previous) =>
-        library.voices.some((voice) => voice.id === previous.voiceId)
+        library.voices.some((voice) => voice.id === previous.voiceId) ||
+        library.downloads.some(({ voice }) => voice.id === previous.voiceId)
           ? previous
           : { ...previous, voiceId: first.id },
       )
@@ -387,39 +434,72 @@ export function Reader({
 
   useEffect(() => {
     if (!reader) return
-    let active = true
-    const engine = new Narrator(reader, setSpeech, (cfi, location) => {
-      const fraction = Number.isFinite(location.fraction)
-        ? location.fraction
-        : 0
-      positionWriter.schedule({
-        cfi,
-        fraction,
-        finished: fraction >= 0.999 && reader.renderer?.atEnd === true,
-      })
-    })
+    const engine = new Narrator(
+      reader,
+      (state) => {
+        setSpeech(state)
+        if (state.status === 'idle') setPlayerOpen(false)
+      },
+      (cfi, location) => {
+        const fraction = Number.isFinite(location.fraction)
+          ? location.fraction
+          : 0
+        positionWriter.schedule({
+          cfi,
+          fraction,
+          finished: fraction >= 0.999 && reader.renderer?.atEnd === true,
+        })
+      },
+      sessionTitle.current,
+    )
     narrator.current = engine
-    void speechApi
-      .voices()
-      .then((result) => {
-        if (active) updateVoiceLibrary(result)
-      })
-      .catch(() => undefined)
     return () => {
-      active = false
       engine.dispose()
       narrator.current = null
     }
-  }, [positionWriter, reader, updateVoiceLibrary])
+  }, [positionWriter, reader])
+
+  useEffect(() => {
+    if (!reader || opening) return
+    let active = true
+    const timer = window.setTimeout(() => {
+      void speechApi
+        .voices()
+        .then((result) => {
+          if (active) updateVoiceLibrary(result)
+        })
+        .catch(() => {
+          if (active) setDownloadError('errors.speechUnavailable')
+        })
+        .finally(() => {
+          if (active) setLoadingVoices(false)
+        })
+    }, 350)
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+  }, [opening, reader, updateVoiceLibrary])
 
   useEffect(() => {
     narrator.current?.setOptions(speechOptions)
   }, [reader, speechOptions])
 
+  const needsVoice = voiceLibrary.downloads.some(
+    ({ voice }) => voice.id === speechOptions.voiceId,
+  )
   useEffect(() => {
-    if (reader && (!isAndroid || voiceLibrary.voices.length))
-      narrator.current?.enablePreparation()
-  }, [reader, voiceLibrary.voices.length])
+    if (
+      !reader ||
+      needsVoice ||
+      (isAndroid &&
+        speechOptions.voiceId !== defaultVoice &&
+        !voiceLibrary.voices.length)
+    )
+      return
+    // The narrator already debounces relocation and checks document visibility.
+    narrator.current?.enablePreparation()
+  }, [reader, needsVoice, speechOptions.voiceId, voiceLibrary.voices.length])
 
   const visible3DText = viewMode === '3d' ? book3dSnapshot?.pageText : undefined
   useEffect(() => {
@@ -461,9 +541,13 @@ export function Reader({
     if (pending === 'search') {
       setPanel('search')
     } else if (pending === 'narration') {
-      void narrator.current?.start()
+      if (needsVoice) setPanel('narration')
+      else {
+        setPlayerOpen(true)
+        void narrator.current?.start()
+      }
     }
-  }, [reader, viewMode])
+  }, [reader, viewMode, needsVoice])
 
   useEffect(() => {
     if (viewMode === 'text' && viewRef.current && reader)
@@ -483,10 +567,13 @@ export function Reader({
     setProblem(null)
 
     const load = async () => {
-      const [descriptor, saved, coverUrl] = await Promise.all([
+      if (openingRef.current) {
+        await afterCoverPaint()
+        if (signal.aborted) return
+      }
+      const [descriptor, saved] = await Promise.all([
         readerApi.open(id),
         readerApi.settings(),
-        cover,
       ])
       if (signal.aborted) return
       loadedBook = await loadEpub(id, descriptor)
@@ -501,7 +588,7 @@ export function Reader({
         ...emptySharedPosition,
         cfi: descriptor.cfi,
       }
-      setBookSession({ book: loadedBook, descriptor, coverUrl })
+      setBookSession({ book: loadedBook, descriptor })
     }
 
     const loading = load().catch((error: unknown) => {
@@ -516,7 +603,7 @@ export function Reader({
         loadedBook?.destroy()
       })
     }
-  }, [cover, id])
+  }, [id])
 
   // Mount foliate-js View only when `viewMode === 'text'`.
   useEffect(() => {
@@ -588,7 +675,8 @@ export function Reader({
     }
 
     const changePage = (event: KeyboardEvent) => {
-      if (!view) return
+      if (!view || dockedRef.current || document.querySelector('dialog[open]'))
+        return
       if (event.key === 'Escape' && event.currentTarget !== window) {
         toggleControls()
         return
@@ -610,6 +698,9 @@ export function Reader({
     }
 
     const open = async () => {
+      // Pages and Scroll prepare the destination during the shelf lift on
+      // all screens, so the cover can fade into the page as soon as the lift ends.
+      if (signal.aborted) return
       view = new View()
       viewRef.current = view
       host.append(view)
@@ -760,17 +851,11 @@ export function Reader({
       }
       if (!view.lastLocation) throw new Error('No renderable EPUB location')
       if (signal.aborted) return
-      // Keep the saved page mounted behind a single cover. Advancing from
-      // it reveals the saved range without turning past it or resetting it.
-      const showFront = needsFrontPage(
-        initialTarget.from3D,
-        !!view.renderer
-          ?.getContents()[0]
-          ?.doc.body.hasAttribute('data-folio-cover'),
-      )
-      setFrontPage(showFront)
+      // Reveal the book's actual pages immediately instead of hiding them
+      // behind a static jacket in text mode.
+      setFrontPage(false)
       positioned = true
-      syncFromRelocation(view, view.lastLocation, !showFront || !savedPosition)
+      syncFromRelocation(view, view.lastLocation, !savedPosition)
       setMarkers(
         view
           .getSectionFractions()
@@ -852,9 +937,14 @@ export function Reader({
   async function back() {
     setClosing(true)
     try {
-      narrator.current?.stop()
+      narrator.current?.stopPreview()
       await flush()
-      onBack()
+      setPanel(null)
+      setPlayerOpen(false)
+      onBack(
+        preferences.current.animate,
+        narrator.current?.readingBook ?? false,
+      )
     } catch {
       setWarning(true)
       setClosing(false)
@@ -997,8 +1087,8 @@ export function Reader({
       ? annotations.selection
       : null
   const activeBookmark = viewMode === '3d' ? book3dMarked : Boolean(bookmark)
-  useAndroidBack(true, () => {
-    if (closing) return
+  useAndroidBack(!docked || (playerOpen && !libraryHandlesBack), () => {
+    if (closing || docked) return
     if (selection) clearSelection()
     else if (panel) setPanel(null)
     else if (!chrome) setChrome(true)
@@ -1021,6 +1111,35 @@ export function Reader({
     if (footerRef.current) footerRef.current.inert = !showFooter
     if (panelRef.current) panelRef.current.inert = !panel
   }, [chrome, panel, renderedPanel, showFooter])
+  function restore() {
+    onRestore()
+    setChrome(true)
+  }
+  const player = speech.status !== 'idle' && (
+    <NarrationPlayer
+      title={title}
+      author={shelf.book.author || t('unknownAuthor')}
+      cover={shelf.front}
+      docked={docked}
+      toggleShelf={() => {
+        setPlayerOpen(false)
+        if (docked) restore()
+        else void back()
+      }}
+      expanded={playerOpen}
+      expand={setPlayerOpen}
+      options={speechOptions}
+      change={setSpeechOptions}
+      chapters={toc}
+      activeChapter={location?.chapter?.id}
+      state={speech}
+      narrator={narrator.current}
+      openSettings={() => {
+        if (docked) restore()
+        setPanel(panel === 'narration' ? null : 'narration')
+      }}
+    />
+  )
   return (
     <main
       className="reader-shell"
@@ -1042,7 +1161,7 @@ export function Reader({
           onClick={() => void back()}
           disabled={closing}
         >
-          <ChevronLeftIcon size={17} />
+          <ArrowLeftIcon size={19} />
           <span>{t('reader.back')}</span>
         </button>
         <h1 className="reader-title">{title}</h1>
@@ -1060,14 +1179,14 @@ export function Reader({
             }
             onClick={() => switchViewMode(viewMode === '3d' ? 'text' : '3d')}
           >
-            <Book3dIcon size={17} />
+            <Book3dIcon size={19} />
           </button>
           {(
             [
-              ['contents', <ListIcon size={17} />],
-              ['search', <SearchIcon size={17} />],
-              ['annotations', <AnnotationsIcon size={17} />],
-              ['appearance', <TypeIcon size={17} />],
+              ['contents', <ListIcon size={19} />],
+              ['search', <SearchIcon size={19} />],
+              ['annotations', <AnnotationsIcon size={19} />],
+              ['appearance', <TypeIcon size={19} />],
             ] as const
           ).map(([name, icon]) => (
             <button
@@ -1103,13 +1222,16 @@ export function Reader({
                 switchViewMode('text')
                 return
               }
-              if (speech.status === 'idle') void narrator.current?.start()
-              else if (speech.status !== 'loading')
-                setPanel(panel === 'narration' ? null : 'narration')
+              if (needsVoice) setPanel('narration')
+              else {
+                setPanel(null)
+                setPlayerOpen(true)
+                if (speech.status === 'idle') void narrator.current?.start()
+              }
             }}
-            aria-expanded={panel === 'narration'}
+            aria-expanded={playerOpen && speech.status !== 'idle'}
           >
-            <HeadphonesIcon size={17} />
+            <HeadphonesIcon size={19} />
           </button>
           <button
             type="button"
@@ -1127,7 +1249,7 @@ export function Reader({
               setPanel(panel === 'narration' ? null : 'narration')
             }}
           >
-            <SlidersIcon size={17} />
+            <SlidersIcon size={19} />
           </button>
           <button
             type="button"
@@ -1160,12 +1282,12 @@ export function Reader({
                 })
             }}
           >
-            <BookmarkIcon size={17} filled={activeBookmark} />
+            <BookmarkIcon size={19} filled={activeBookmark} />
           </button>
           {ready && (
             <button
               type="button"
-              className="icon-button reader-tool-btn"
+              className="icon-button reader-tool-btn reader-hide"
               aria-label={t('reader.hideControls')}
               title={t('reader.hideControls')}
               onClick={() => {
@@ -1173,7 +1295,7 @@ export function Reader({
                 setChrome(false)
               }}
             >
-              <ControlsIcon size={17} />
+              <HideControlsIcon size={19} />
             </button>
           )}
         </nav>
@@ -1188,7 +1310,7 @@ export function Reader({
         title={t('reader.showControls')}
         onClick={() => setChrome(true)}
       >
-        <ControlsIcon size={17} />
+        <ControlsIcon size={19} />
       </button>
 
       {warning && (
@@ -1223,6 +1345,7 @@ export function Reader({
             aria-label={panelName}
             aria-hidden={!panel}
           >
+            <SheetHandle dismiss={() => setPanel(null)} />
             <div className="reader-panel-header">
               <h2>{panelName}</h2>
               <button
@@ -1261,6 +1384,7 @@ export function Reader({
               {renderedPanel === 'narration' && (
                 <NarrationSettings
                   library={voiceLibrary}
+                  loadingVoices={loadingVoices}
                   downloadBusy={downloadBusy}
                   downloadPercent={downloadPercent}
                   downloadError={downloadError}
@@ -1271,16 +1395,25 @@ export function Reader({
                         : { ...library, voices: [...library.voices, voice] },
                     )
                   }
-                  download={(pack) => {
-                    setDownloadBusy(pack)
+                  download={(voiceId) => {
+                    setDownloadBusy(voiceId)
                     setDownloadPercent(0)
                     setDownloadError(null)
                     void speechApi
-                      .downloadVoice(
-                        pack,
-                        isAndroid ? setDownloadPercent : undefined,
-                      )
-                      .then(updateVoiceLibrary)
+                      .downloadVoice(voiceId, setDownloadPercent)
+                      .then((library) => {
+                        if (
+                          !library.voices.some((voice) => voice.id === voiceId)
+                        ) {
+                          setDownloadError('errors.voiceDownloadFailed')
+                          return
+                        }
+                        setVoiceLibrary(library)
+                        setSpeechOptions((previous) => ({
+                          ...previous,
+                          voiceId,
+                        }))
+                      })
                       .catch((error: unknown) =>
                         setDownloadError(errorKey(error)),
                       )
@@ -1417,10 +1550,11 @@ export function Reader({
           {viewMode === '3d' && bookSession ? (
             <Book3DView
               opening={opening}
+              flightActive={flightActive}
               id={id}
               title={bookSession.descriptor.title || title}
               book={bookSession.book}
-              coverUrl={bookSession.coverUrl}
+              coverUrl={shelf.front}
               settings={settings}
               isDark={isDark}
               initialPosition={{
@@ -1519,7 +1653,7 @@ export function Reader({
                     width: `min(100%, ${100 * shelf.aspect}cqh)`,
                   }}
                 >
-                  <BookCover book={shelf.book} source={bookSession.coverUrl} />
+                  <BookCover source={shelf.front} />
                 </span>
               </span>
             </button>
@@ -1587,7 +1721,8 @@ export function Reader({
               }}
               copy={() => void annotations.copy(selection.text)}
               readFromHere={() => {
-                void narrator.current?.start(selection.cfi)
+                if (needsVoice) setPanel('narration')
+                else void narrator.current?.start(selection.cfi)
                 clearSelection()
               }}
               dismiss={clearSelection}
@@ -1642,7 +1777,7 @@ export function Reader({
             else navigate((view) => view.prev())
           }}
         >
-          <ChevronLeftIcon size={17} />
+          <ChevronLeftIcon size={19} />
         </button>
         <div className="reader-progress">
           {viewMode === 'text' && (
@@ -1661,6 +1796,7 @@ export function Reader({
             max="1"
             step="0.001"
             value={progress}
+            style={rangeFill(progress, 0, 1)}
             onChange={(event) => moveProgress(event.target.valueAsNumber)}
             aria-label={t('reader.seek')}
             aria-valuetext={t('reader.percent', {
@@ -1718,18 +1854,17 @@ export function Reader({
             else navigate((view) => view.next())
           }}
         >
-          <ChevronRightIcon size={17} />
+          <ChevronRightIcon size={19} />
         </button>
       </footer>
-      {speech.status !== 'idle' && (
-        <NarrationPlayer
-          state={speech}
-          narrator={narrator.current}
-          openSettings={() =>
-            setPanel(panel === 'narration' ? null : 'narration')
-          }
-        />
-      )}
+      {docked && player
+        ? createPortal(
+            <div className="library-player" data-animate={settings.animate}>
+              {player}
+            </div>,
+            document.body,
+          )
+        : player}
     </main>
   )
 }

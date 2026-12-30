@@ -1,6 +1,6 @@
 //! VieNeu v3 Nano ONNX flow matching, following the pinned SDK's v3nano.py.
 use super::{
-    Environment, Mt, Result, Session, Tensor, android::floats, check_cancel, graph, random_unit,
+    Environment, Mt, Result, Session, Tensor, check_cancel, graph, mobile::floats, random_unit,
 };
 use ort::value::{DynValue, TensorRef};
 use std::{collections::HashMap, fs, path::Path};
@@ -58,14 +58,22 @@ impl Nano {
     }
 
     pub(super) fn open(env: &Environment, root: &Path, name: &str) -> Result<Self> {
-        Ok(Self {
-            config: serde_json::from_slice(&fs::read(root.join("config.json"))?)?,
-            encoder: graph(env, &root.join("text_encoder.onnx"), 3, false)?,
-            duration: graph(env, &root.join("duration_predictor.onnx"), 1, false)?,
-            estimator: graph(env, &root.join("vector_estimator.onnx"), 4, true)?,
-            decoder: graph(env, &root.join("codec_decoder.onnx"), 4, false)?,
-            voice: Condition::load(&root.join(format!("{name}.f32")))?,
-            null: Condition::load(&root.join("null.f32"))?,
+        // Load the two largest independent graphs in parallel. Use one extra
+        // thread only during startup, leaving the inference settings unchanged.
+        std::thread::scope(|scope| {
+            let estimator =
+                scope.spawn(|| graph(env, &root.join("vector_estimator.onnx"), 4, true));
+            Ok(Self {
+                config: serde_json::from_slice(&fs::read(root.join("config.json"))?)?,
+                encoder: graph(env, &root.join("text_encoder.onnx"), 3, false)?,
+                duration: graph(env, &root.join("duration_predictor.onnx"), 1, false)?,
+                decoder: graph(env, &root.join("codec_decoder.onnx"), 4, false)?,
+                estimator: estimator
+                    .join()
+                    .map_err(|_| "Nano estimator failed to load")??,
+                voice: Condition::load(&root.join(format!("{name}.f32")))?,
+                null: Condition::load(&root.join("null.f32"))?,
+            })
         })
     }
 

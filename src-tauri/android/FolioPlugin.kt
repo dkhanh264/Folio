@@ -1,6 +1,7 @@
 package io.folio.reader
 
 import android.app.Activity
+import android.content.Intent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -10,9 +11,11 @@ import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import android.view.View
 import android.webkit.WebView
+import androidx.activity.result.ActivityResult
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
@@ -27,24 +30,31 @@ import java.util.concurrent.Executors
 @InvokeArg
 class PackArgs {
     lateinit var pack: String
+    lateinit var voiceId: String
     var onProgress: Channel? = null
 }
 
 @InvokeArg
 class StartArgs {
     lateinit var session: String
+    var title: String? = null
     lateinit var events: Channel
     lateinit var options: JSONObject
     lateinit var batch: JSONObject
 }
 
-private fun Voice.describe() = mapOf(
-    "id" to "android:$name",
-    "language" to locale.toLanguageTag(),
-    "name" to "${locale.toLanguageTag()} · $name"
-)
+private fun Voice.describe(available: List<Voice>): Map<String, String> {
+    val variants = available.filter { it.locale == locale }.sortedBy { it.name }
+    val suffix = if (variants.size > 1) " " + (variants.indexOfFirst { it.name == name } + 1) else ""
+    return mapOf(
+        "id" to "android:$name",
+        "language" to locale.toLanguageTag(),
+        "name" to locale.displayName + suffix
+    )
+}
 
 private class Reading(val args: StartArgs, val voice: Map<String, String>, val neural: Boolean) {
+    var playback: NarrationService.Playback? = null
     val queue = ArrayDeque<JSONObject>()
     var complete = false
     var paused = false
@@ -72,6 +82,9 @@ class FolioPlugin(host: Activity) : Plugin(host) {
     private var io = Executors.newSingleThreadExecutor()
     private val packs = VoicePacks(context)
     private val neural = NeuralSpeech(packs)
+    private val writtenWord = Regex(
+        """(?i)\b(?:n\.\s*x\.\s*b|(?:pgs|gs)\.\s*ts|tp\.\s*hcm)\b|[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:[.,:/-]\d+)*%?"""
+    )
     private val main = Handler(Looper.getMainLooper())
     private val waiting = mutableListOf<(TextToSpeech?) -> Unit>()
     private var engine: TextToSpeech? = null
@@ -107,6 +120,59 @@ class FolioPlugin(host: Activity) : Plugin(host) {
             }
             ViewCompat.requestApplyInsets(content)
         }
+    }
+
+    @Command
+    fun pickDriveEpubs(invoke: Invoke) {
+        if (invoke.getArgs().optBoolean("openApp")) {
+            try {
+                val launch = context.packageManager.getLaunchIntentForPackage("com.google.android.apps.docs")
+                    ?: throw IllegalStateException("Drive unavailable")
+                context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                invoke.resolveObject(emptyList<String>())
+            } catch (_: Exception) {
+                invoke.reject("Cannot open Google Drive")
+            }
+            return
+        }
+        val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+            setPackage("com.google.android.apps.docs")
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf(
+                "application/epub+zip", "application/octet-stream", "application/zip"
+            ))
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            if (intent.resolveActivity(context.packageManager) == null) {
+                invoke.reject("Google Drive unavailable")
+                return
+            }
+            startActivityForResult(invoke, intent, "driveResult")
+        } catch (_: Exception) {
+            invoke.reject("Cannot open Google Drive")
+        }
+    }
+
+    @ActivityCallback
+    fun driveResult(invoke: Invoke, result: ActivityResult) {
+        if (result.resultCode == Activity.RESULT_CANCELED) {
+            invoke.resolveObject(emptyList<String>())
+            return
+        }
+        val uris = linkedSetOf<Uri>()
+        val data = result.data
+        data?.clipData?.let { clip ->
+            for (index in 0 until clip.itemCount) clip.getItemAt(index).uri?.let { uris.add(it) }
+        }
+        data?.data?.let { uris.add(it) }
+        if (result.resultCode != Activity.RESULT_OK || uris.isEmpty() || uris.any { it.scheme != "content" }) {
+            invoke.reject("Invalid Drive selection")
+            return
+        }
+        invoke.resolveObject(uris.map { it.toString() })
     }
 
     @Command
@@ -162,9 +228,20 @@ class FolioPlugin(host: Activity) : Plugin(host) {
         .sortedWith(compareBy({ it.locale.language != "vi" }, { it.locale.language != Locale.getDefault().language }, { it.name }))
 
     @Command
+    fun importDirectory(invoke: Invoke) {
+        io.execute {
+            try { invoke.resolveObject(packs.importedRoot().absolutePath) }
+            catch (error: Exception) { invoke.reject("Voice storage unavailable") }
+        }
+    }
+
+    @Command
     fun voices(invoke: Invoke) {
+        val ids = invoke.getArgs().getJSONArray("ids")
+        val sizes = (0 until ids.length()).map { ids.getString(it) }.associateWith { packs.requiredBytes(it) }
         fun resolve(system: List<Voice>) = invoke.resolveObject(mapOf(
-            "installed" to packs.available(), "system" to system.map { it.describe() }
+            "installed" to sizes.filterValues { it < 0 }.keys.toList(),
+            "sizes" to sizes.filterValues { it >= 0 }, "system" to packs.customVoices() + system.map { it.describe(system) }
         ))
         withEngine(invoke, { resolve(emptyList()) }) { resolve(offline(it)) }
     }
@@ -174,7 +251,7 @@ class FolioPlugin(host: Activity) : Plugin(host) {
         val args = invoke.parseArgs(PackArgs::class.java)
         io.execute {
             try {
-                packs.install(args.pack) { args.onProgress?.sendObject(it) }
+                packs.install(args.pack, args.voiceId) { args.onProgress?.sendObject(it) }
                 invoke.resolve()
             } catch (error: Exception) {
                 android.util.Log.e("FolioSpeech", "Cannot install ${args.pack}", error)
@@ -200,7 +277,15 @@ class FolioPlugin(host: Activity) : Plugin(host) {
     @Command
     fun start(invoke: Invoke) {
         val args = invoke.parseArgs(StartArgs::class.java)
-        val preset = invoke.getArgs().optJSONObject("preset")
+        val selectedId = args.options.optString("voiceId")
+        val preset = invoke.getArgs().optJSONObject("preset") ?: if (selectedId.startsWith("zerotts:int8:custom-")) {
+            val voice = packs.customVoices().find { it["id"] == selectedId }
+            if (voice == null) {
+                invoke.reject("Voice unavailable")
+                return
+            }
+            JSONObject(voice)
+        } else null
         if (preset != null) {
             val voice = listOf("id", "name", "language").associateWith { preset.getString(it) }
             main.post {
@@ -217,7 +302,7 @@ class FolioPlugin(host: Activity) : Plugin(host) {
             finish()
             check(tts.setVoice(selected) == TextToSpeech.SUCCESS)
             check(tts.setSpeechRate(args.options.getDouble("rate").toFloat()) == TextToSpeech.SUCCESS)
-            begin(invoke, Reading(args, selected.describe(), false))
+            begin(invoke, Reading(args, selected.describe(voices), false))
         }
     }
 
@@ -228,6 +313,21 @@ class FolioPlugin(host: Activity) : Plugin(host) {
         // acknowledgement. Don't also request it for the short opening batch.
         run.awaitingBatch = !run.complete
         reading = run
+        val title = args.title
+        if (!title.isNullOrBlank()) {
+            val playback = NarrationService.Playback(
+                title, run.voice.getValue("name"),
+                pause = { if (reading === run) pause(run) },
+                resume = { if (reading === run) resume(run) },
+                stop = { if (reading === run) finish() }
+            )
+            run.playback = playback
+            if (!playback.start(context)) {
+                finish(true)
+                invoke.reject("Cannot start audio playback")
+                return
+            }
+        }
         val minutes = args.options.optInt("stopAfterMinutes")
         if (minutes > 0) main.postDelayed(timer, minutes * 60000L)
         invoke.resolve()
@@ -256,12 +356,7 @@ class FolioPlugin(host: Activity) : Plugin(host) {
             if (run != null && args.getString("session") == run.args.session) {
                 when (args.getString("control")) {
                     "pause" -> pause(run)
-                    "resume" -> if (run.paused) {
-                        run.paused = false
-                        run.event("resumed")
-                        if (run.neural) neural.resume()
-                        if (reading === run) speak(run)
-                    }
+                    "resume" -> resume(run)
                     "cancel", "stop" -> finish()
                 }
             }
@@ -272,6 +367,7 @@ class FolioPlugin(host: Activity) : Plugin(host) {
     private fun finish(failed: Boolean = false) {
         val run = reading ?: return
         reading = null
+        run.playback?.close(context)
         main.removeCallbacks(timer)
         if (run.neural) neural.stop() else engine?.stop()
         if (failed) run.event("error", "code" to "speechFailed") else run.event("ended")
@@ -280,12 +376,21 @@ class FolioPlugin(host: Activity) : Plugin(host) {
     private fun pause(run: Reading) {
         if (run.paused) return
         run.paused = true
+        run.playback?.setPaused(true)
         if (run.neural) neural.pause() else {
             run.utterance = null
             engine?.stop()
             run.offset = run.wordStart
         }
         run.event("paused")
+    }
+
+    private fun resume(run: Reading) {
+        if (!run.paused || run.playback?.setPaused(false) == false) return
+        run.paused = false
+        run.event("resumed")
+        if (run.neural) neural.resume()
+        if (reading === run) speak(run)
     }
 
     private fun speak(run: Reading) {
@@ -312,15 +417,35 @@ class FolioPlugin(host: Activity) : Plugin(host) {
             val chunk = upcoming.first()
             chunkEnd = start + chunk.length
             val id = sentence.getString("id")
-            val words = Regex("\\S+").findAll(chunk).map { it.range }.toList()
+            val words = writtenWord.findAll(chunk).toList()
+            // Android doesn't ship the recognizer. Allocate more speaking time
+            // to multi-syllable expansions and exclude punctuation from ranges.
+            var total = 0
+            val ends = words.map { match ->
+                val token = match.value.uppercase(Locale.ROOT).replace(".", "").replace(" ", "")
+                total += when (token) {
+                    "NXB", "PGS", "HCM" -> 3
+                    "GS", "TS", "THS", "BS", "TP", "ĐH" -> 2
+                    "PGSTS", "TPHCM" -> 5
+                    "GSTS", "ĐHQG", "UBND", "THPT", "THCS", "HĐND", "TNHH" -> 4
+                    else -> if (token.first().isDigit()) token.count { it.isDigit() }.coerceIn(1, 12) else 1
+                }
+                total
+            }
+            val pauseMs = when {
+                chunkEnd == text.length -> sentence.optInt("pauseMs", 130)
+                chunk.trimEnd().lastOrNull() in listOf(',', ';', ':', '—', '–') -> 120
+                else -> 45
+            }
             var previous = -1
             neural.play(run.voice.getValue("id"), upcoming, run.args.options.getDouble("rate").toFloat(),
+                pauseMs = pauseMs, delivery = sentence.optString("delivery"),
                 started = { run.event("sentenceStarted", "id" to id, "voice" to run.voice) },
                 progress = { fraction ->
-                    val index = (fraction * words.size).toInt()
+                    val index = ends.indexOfFirst { it > fraction * total }
                     if (index != previous && index in words.indices) {
                         previous = index
-                        val word = words[index]
+                        val word = words[index].range
                         run.event("wordBoundary", "id" to id, "start" to start + word.first, "end" to start + word.last + 1)
                     }
                 },
@@ -345,9 +470,10 @@ class FolioPlugin(host: Activity) : Plugin(host) {
                 val short = opening && result.isEmpty() && text.length - start > 76
                 var end = minOf(text.length, start + if (short) 64 else 112)
                 if (end < text.length) {
-                    val clause = if (short) (end - 1 downTo start + 28).firstOrNull {
-                        text[it] == ' ' && text[it - 1] in ",;:!?—"
-                    } else null
+                    val minimum = if (short) 28 else 55
+                    val clause = (end - 1 downTo start + minimum).firstOrNull {
+                        text[it] == ' ' && text[it - 1] in ",;:!?—–…"
+                    }
                     val space = clause ?: text.lastIndexOf(' ', end - 1)
                     if (space > start) end = space + 1
                     if (text[end].isLowSurrogate()) end--
@@ -400,8 +526,11 @@ class FolioPlugin(host: Activity) : Plugin(host) {
 
     override fun onStop(activity: AppCompatActivity) {
         background = true
-        reading?.let { pause(it) }
-        neural.background()
+        // Keep the active neural worker and AudioTrack alive for book playback.
+        if (reading?.playback == null) {
+            if (reading != null) finish()
+            neural.background()
+        }
     }
 
     override fun onDestroy(activity: AppCompatActivity) {

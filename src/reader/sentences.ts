@@ -184,16 +184,29 @@ export async function readSectionSentences(
     width: `${view.clientWidth}px`,
     height: `${view.clientHeight}px`,
   })
-  const lifetime = AbortSignal.any([signal, AbortSignal.timeout(15000)])
+  // Android WebView and older WebKit lack AbortSignal.any.
+  const controller = new AbortController()
+  const abort = () => controller.abort(signal.reason)
+  if (signal.aborted) abort()
+  else signal.addEventListener('abort', abort, { once: true })
+  const timeout = setTimeout(
+    () =>
+      controller.abort(
+        new DOMException('EPUB section timed out', 'TimeoutError'),
+      ),
+    15000,
+  )
   try {
     const doc = await loadSectionFrame(frame, source, {
       parent: document.body,
-      signal: lifetime,
+      signal: controller.signal,
     })
-    lifetime.throwIfAborted()
+    controller.signal.throwIfAborted()
     if (!doc.body) throw new Error('Unable to read EPUB section for speech')
     return collect(view, doc, index, language, sentenceRanges)
   } finally {
+    clearTimeout(timeout)
+    signal.removeEventListener('abort', abort)
     frame.remove()
     section.unload()
   }

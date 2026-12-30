@@ -6,7 +6,9 @@ use windows::{
     Media::{
         Core::MediaSource,
         Playback::{
-            CurrentMediaPlaybackItemChangedEventArgs, MediaPlaybackItem, MediaPlaybackList,
+            CurrentMediaPlaybackItemChangedEventArgs, MediaPlaybackCommandManager,
+            MediaPlaybackCommandManagerPauseReceivedEventArgs,
+            MediaPlaybackCommandManagerPlayReceivedEventArgs, MediaPlaybackItem, MediaPlaybackList,
             MediaPlaybackSession, MediaPlaybackState, MediaPlayer,
         },
     },
@@ -33,6 +35,7 @@ impl Drop for WinRt {
 #[derive(Debug)]
 pub enum Signal {
     Changed,
+    SetPaused(bool),
     Ended,
     Failed,
 }
@@ -78,6 +81,32 @@ impl PcmPlayer {
         let player = MediaPlayer::new()?;
         player.SetAutoPlay(false)?;
         let signal = Arc::new(signal);
+        // Route media keys through the same serialized queue as the player.
+        // Otherwise the system can pause the device while Folio keeps feeding it.
+        if let Ok(commands) = player.CommandManager() {
+            let pause = Arc::clone(&signal);
+            let _ = commands.PauseReceived(&TypedEventHandler::<
+                MediaPlaybackCommandManager,
+                MediaPlaybackCommandManagerPauseReceivedEventArgs,
+            >::new(move |_, args| {
+                if let Some(args) = args.as_ref() {
+                    args.SetHandled(true)?;
+                }
+                pause(Signal::SetPaused(true));
+                Ok(())
+            }));
+            let play = Arc::clone(&signal);
+            let _ = commands.PlayReceived(&TypedEventHandler::<
+                MediaPlaybackCommandManager,
+                MediaPlaybackCommandManagerPlayReceivedEventArgs,
+            >::new(move |_, args| {
+                if let Some(args) = args.as_ref() {
+                    args.SetHandled(true)?;
+                }
+                play(Signal::SetPaused(false));
+                Ok(())
+            }));
+        }
         let changed = Arc::clone(&signal);
         list.CurrentItemChanged(&TypedEventHandler::<
             MediaPlaybackList,
@@ -308,6 +337,8 @@ mod tests {
         ] {
             let sentence = SpokenSentence {
                 id: "opening".into(),
+                pause_ms: None,
+                delivery: None,
                 text: "Hôm nay, chúng ta cùng đọc một câu chuyện mới.".into(),
             };
             let render = || {
@@ -399,6 +430,8 @@ mod tests {
                     .push(
                         SpokenSentence {
                             id: added.to_string(),
+                            pause_ms: None,
+                            delivery: None,
                             text: "PCM".into(),
                         },
                         wave.clone().into(),
@@ -409,6 +442,7 @@ mod tests {
             playback.start().unwrap();
             match receive.recv_timeout(Duration::from_secs(3)).unwrap() {
                 Signal::Ended => break,
+                Signal::SetPaused(paused) => playback.pause(paused).unwrap(),
                 Signal::Failed => panic!("Windows could not play the PCM queue"),
                 Signal::Changed => {
                     if let Some(id) = playback.current().unwrap() {

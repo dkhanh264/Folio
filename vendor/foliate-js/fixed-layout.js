@@ -305,7 +305,7 @@ export class FixedLayout extends HTMLElement {
         }))
     }
     destroy() {
-        this.#observer.unobserve(this)
+        this.#observer.disconnect()
     }
 }
 

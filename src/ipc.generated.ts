@@ -50,9 +50,13 @@ export type SpeechVoice = { id: string, name: string, language: string, };
 
 export type VieNeuModel = "turbo" | "nano";
 
-export type VoiceLibrary = { voices: Array<SpeechVoice>, zeroTtsDownloadable: boolean, vieNeuDownloadable: Array<VieNeuModel>, };
+export type VoiceDownload = { voice: SpeechVoice, bytes: number, };
 
-export type SpokenSentence = { id: string, text: string, };
+export type VoiceLibrary = { voices: Array<SpeechVoice>, downloads: Array<VoiceDownload>, };
+
+export type Delivery = "neutral" | "dialogue" | "reply" | "soft" | "strong";
+
+export type SpokenSentence = { id: string, text: string, pauseMs?: number, delivery?: Delivery, };
 
 export type SpeechBatch = { sentences: Array<SpokenSentence>, complete: boolean, };
 

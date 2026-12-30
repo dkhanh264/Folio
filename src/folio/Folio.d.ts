@@ -18,8 +18,10 @@ export type CoverFit = 'contain' | 'cover'
 export type CoverSide = 'front' | 'back' | 'spine'
 export type BookFile = Blob | ArrayBuffer | Uint8Array
 export type BookArtwork = { front: CoverSource, back?: CoverSource | null, title?: string }
+export type PreparedBinding = { front: HTMLCanvasElement, back: HTMLCanvasElement, spine: HTMLCanvasElement, color: string, readonly _prepared: true }
 export function isBookFile(file: unknown): boolean
 export function extractBookCover(file: BookFile, options?: { pdfBack?: boolean, password?: string }): Promise<{front: Blob,back: Blob | null,title: string}>
+export function prepareBinding(source: CoverSource | BookArtwork, fit?: CoverFit): Promise<PreparedBinding>
 export interface FolioOptions {
   count: number
   renderPage: (index: number) => PageSurface | Promise<PageSurface>
@@ -37,7 +39,7 @@ export interface FolioOptions {
   pdfBack?: boolean
   pdfPassword?: string
   /** Manual artwork takes precedence over bookFile. */
-  cover?: CoverSource | BookArtwork | null
+  cover?: CoverSource | BookArtwork | PreparedBinding | null
   coverFit?: CoverFit
   modelURL?: string
   duration?: number

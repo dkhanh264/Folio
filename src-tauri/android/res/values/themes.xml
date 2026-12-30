@@ -1,0 +1,14 @@
+<resources>
+    <style name="Theme.folio" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">#006B52</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorPrimaryContainer">#98F5CE</item>
+        <item name="colorSurface">#F5FBF7</item>
+        <item name="colorOnSurface">#131E1A</item>
+        <item name="android:windowBackground">?attr/colorSurface</item>
+        <item name="android:statusBarColor">?attr/colorSurface</item>
+        <item name="android:navigationBarColor">#E5EFEA</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+</resources>

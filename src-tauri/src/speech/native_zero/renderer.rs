@@ -56,7 +56,7 @@ impl Renderer {
                 if !alignment.missing_tail() {
                     return Ok(Audio {
                         wave: pcm_wave(&samples, RATE)?,
-                        words: alignment.finish(source),
+                        words: alignment.finish(source, &sentence),
                     });
                 }
             }
@@ -87,7 +87,7 @@ impl Renderer {
         }
         Ok(Audio {
             wave: pcm_wave(&samples, RATE)?,
-            words: alignment.finish(source),
+            words: alignment.finish(source, &sentence),
         })
     }
 }
@@ -142,4 +142,133 @@ fn split_phrase(text: &str) -> Option<usize> {
         let pause = text[..index].ends_with([',', ';', ':', '—']);
         (!pause, index.abs_diff(middle))
     })
+}
+
+#[cfg(target_os = "ios")]
+pub(in crate::speech) struct VinaRenderer {
+    tts: Box<vina_tts::Tts>,
+    aligner: Aligner,
+}
+
+#[cfg(target_os = "ios")]
+impl VinaRenderer {
+    pub(in crate::speech) fn open(root: &Path, alignment: &Path) -> Result<Self> {
+        Ok(Self {
+            tts: crate::speech::vina::open(root)?,
+            aligner: Aligner::open(alignment)?,
+        })
+    }
+
+    pub(in crate::speech) fn generate(
+        &self,
+        source: &str,
+        key: &str,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<Audio> {
+        check_cancel(cancelled)?;
+        let sentence = normalized_sentence(source);
+        let samples = crate::speech::vina::render(&self.tts, key, &sentence, cancelled)?;
+        let alignment = self.aligner.analyze(&sentence, &samples)?;
+        check_cancel(cancelled)?;
+        Ok(Audio {
+            wave: pcm_wave(&samples, RATE)?,
+            words: alignment.finish(source, &sentence),
+        })
+    }
+}
+
+pub(in crate::speech) struct MobileRenderer {
+    root: PathBuf,
+    model: crate::model::VieNeuModel,
+    speaker: super::mobile::Speaker,
+    aligner: Aligner,
+}
+
+impl MobileRenderer {
+    pub(in crate::speech) fn open(
+        root: &Path,
+        model: crate::model::VieNeuModel,
+        alignment: &Path,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<Self> {
+        let speaker = super::mobile::Speaker::open(root, model, model.presets()[0], cancelled)?;
+        check_cancel(cancelled)?;
+        Ok(Self {
+            root: root.into(),
+            model,
+            speaker,
+            aligner: Aligner::open(alignment)?,
+        })
+    }
+
+    pub(in crate::speech) fn generate(
+        &mut self,
+        source: &str,
+        key: &str,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<Audio> {
+        check_cancel(cancelled)?;
+        if !self.model.presets().contains(&key)
+            || !self.speaker.select(&self.root, self.model, key)?
+        {
+            return Err("Unknown speaker".into());
+        }
+        let sentence = normalized_sentence(source);
+        let text = sentence.replace(crate::speech::text_norm::SPOKEN_SPACE, " ");
+        let (samples, hz) = self.speaker.render(&text, cancelled)?;
+        check_cancel(cancelled)?;
+        // Both the iOS player and recognizer expect a 48 kHz time base.
+        let samples = if hz == 24_000 {
+            let mut expanded = Vec::with_capacity(2 * samples.len());
+            for (i, &v) in samples.iter().enumerate() {
+                expanded.extend([v, 0.5 * (v + samples.get(i + 1).copied().unwrap_or(v))]);
+            }
+            expanded
+        } else {
+            samples
+        };
+        let alignment = self.aligner.analyze(&sentence, &samples)?;
+        check_cancel(cancelled)?;
+        Ok(Audio {
+            wave: pcm_wave(&samples, RATE)?,
+            words: alignment.finish(source, &sentence),
+        })
+    }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires prepared mobile profiles, downloaded weights and native ONNX libraries"]
+fn mobile_voices_read_and_switch_without_reloading() -> Result<()> {
+    #[cfg(not(target_os = "ios"))]
+    if let Some(dll) = std::env::var_os("ORT_DYLIB_PATH") {
+        let _ = ort::init_from(dll)?;
+    }
+    let root = PathBuf::from(std::env::var_os("FOLIO_MOBILE_QA").unwrap());
+    for model in crate::model::VieNeuModel::ALL {
+        let mut reader = MobileRenderer::open(
+            &root.join(model.mode()),
+            model,
+            &root.join("vi-align"),
+            &|| false,
+        )?;
+        let mut previous = vec![];
+        for voice in &model.presets()[..2] {
+            let audio = reader.generate(
+                "Chiều hôm ấy, nắng vàng trải nhẹ trên con đường nhỏ.",
+                voice,
+                &|| false,
+            )?;
+            assert!(audio.wave.len() > RATE as usize && !audio.words.is_empty());
+            assert_ne!(audio.wave, previous);
+            println!(
+                "{}: {} bytes, {} words",
+                voice,
+                audio.wave.len(),
+                audio.words.len()
+            );
+            previous = audio.wave;
+        }
+    }
+    Ok(())
 }

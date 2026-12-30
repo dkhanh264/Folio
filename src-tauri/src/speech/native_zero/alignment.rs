@@ -8,6 +8,12 @@ use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 static WORD: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:[.,:/-]\d+)*%?").expect("Vietnamese word regex")
 });
+static WRITTEN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)\b(?:n\.\s*x\.\s*b|(?:pgs|gs)\.\s*ts|tp\.\s*hcm)\b|[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:[.,:/-]\d+)*%?",
+    )
+    .expect("Vietnamese written word regex")
+});
 
 pub(super) struct Aligner(OfflineRecognizer);
 
@@ -96,6 +102,14 @@ impl Alignment {
         let Some(&(last, heard)) = self.pairs.last() else {
             return false;
         };
+        if self.expected.len() >= 4
+            && last + 2 == self.expected.len()
+            && heard + 1 == self.observed.len()
+            && self.pairs.len() == last + 1
+            && self.duration - self.observed[heard].1 < 0.32
+        {
+            return true;
+        }
         self.expected.len() >= 18
             && self.expected.len() - last > 3
             && heard + 2 >= self.observed.len()
@@ -103,9 +117,9 @@ impl Alignment {
             && self.duration - self.observed[heard].1 < 0.95
     }
 
-    pub(super) fn finish(self, source: &str) -> Vec<WordTime> {
-        let source_words: Vec<_> = WORD.find_iter(source).collect();
-        let written = keys(source);
+    pub(super) fn finish(self, source: &str, spoken: &str) -> Vec<WordTime> {
+        let source_words: Vec<_> = WRITTEN.find_iter(source).collect();
+        let written: Vec<_> = source_words.iter().map(|word| key(word.as_str())).collect();
         let links = matches(
             &written.iter().map(String::as_str).collect::<Vec<_>>(),
             &self.expected.iter().map(String::as_str).collect::<Vec<_>>(),
@@ -126,6 +140,26 @@ impl Alignment {
                 written_for_spoken[j] = Some(i);
                 previous_i = i + 1;
                 previous_j = j + 1;
+            }
+        }
+        // Adjacent expansions (e.g. "NXB ĐHQG") have unequal syllable counts.
+        // Prefer exact protected groups over proportional edit-distance mapping.
+        let units: Vec<_> = spoken.split(' ').collect();
+        if units.len() == source_words.len() && units.iter().all(|unit| !unit.is_empty()) {
+            let counts: Vec<_> = units
+                .iter()
+                .map(|unit| WORD.find_iter(unit).count())
+                .collect();
+            if counts.iter().all(|&count| count > 0)
+                && counts.iter().sum::<usize>() == self.expected.len()
+            {
+                let mut cursor = 0;
+                for (index, count) in counts.into_iter().enumerate() {
+                    for slot in &mut written_for_spoken[cursor..cursor + count] {
+                        *slot = Some(index);
+                    }
+                    cursor += count;
+                }
             }
         }
         let mut cues = Vec::new();
@@ -272,7 +306,7 @@ mod tests {
             pairs: vec![(1, 1), (2, 2)],
             duration: 0.7,
         };
-        let cues = alignment.finish("Cái hoa gạo.");
+        let cues = alignment.finish("Cái hoa gạo.", "Cái hoa gạo.");
         assert_eq!(cues.len(), 3);
         assert_eq!((cues[0].start, cues[0].end, cues[0].millis), (0, 3, 0));
     }
@@ -292,12 +326,59 @@ mod tests {
             pairs,
             duration: 1.4,
         };
-        let cues = alignment.finish("📖 Năm 2024 về.");
+        let cues = alignment.finish("📖 Năm 2024 về.", "Năm hai nghìn hai mươi tư về.");
         assert_eq!(
             cues.iter()
                 .map(|word| (word.start, word.end, word.millis))
                 .collect::<Vec<_>>(),
             [(3, 6, 0), (7, 11, 200), (12, 14, 1200)]
+        );
+    }
+
+    #[test]
+    fn detects_short_missing_tail_and_maps_dotted_abbreviations() {
+        let expected = keys("Mẹ mới được nghỉ.");
+        let observed: Vec<_> = expected[..3]
+            .iter()
+            .enumerate()
+            .map(|(i, word)| (word.clone(), i as f32 * 0.24))
+            .collect();
+        let pairs: Vec<_> = (0..3).map(|i| (i, i)).collect();
+        let short_cut = Alignment {
+            expected: expected.clone(),
+            observed: observed.clone(),
+            pairs: pairs.clone(),
+            duration: 0.74,
+        };
+        assert!(short_cut.missing_tail());
+        let trailing_silence = Alignment {
+            expected,
+            observed,
+            pairs,
+            duration: 1.0,
+        };
+        assert!(!trailing_silence.missing_tail());
+
+        let spoken = "thành-phố-hồ-chí-minh đón xuân";
+        let expected = keys(spoken);
+        let observed: Vec<_> = expected
+            .iter()
+            .enumerate()
+            .map(|(i, word)| (word.clone(), i as f32 * 0.15))
+            .collect();
+        let pairs = (0..expected.len()).map(|i| (i, i)).collect();
+        let alignment = Alignment {
+            expected,
+            observed,
+            pairs,
+            duration: 1.4,
+        };
+        let cues = alignment.finish("TP.HCM đón xuân", spoken);
+        assert_eq!(
+            cues.iter()
+                .map(|word| (word.start, word.end, word.millis))
+                .collect::<Vec<_>>(),
+            [(0, 6, 0), (7, 10, 750), (11, 15, 900)]
         );
     }
 }

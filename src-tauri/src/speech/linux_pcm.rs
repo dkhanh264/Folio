@@ -363,6 +363,8 @@ mod tests {
         for index in 0..3 {
             let sentence = SpokenSentence {
                 id: index.to_string(),
+                pause_ms: None,
+                delivery: None,
                 text: "thử giọng".into(),
             };
             let mut audio = Audio::from(wav.clone());

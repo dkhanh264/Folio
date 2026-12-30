@@ -139,8 +139,60 @@ static YEAR: LazyLock<Regex> =
 static CHAPTERS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\b(chương|phần|tập|quyển|thế kỷ|mục)\s+([IVXLCDM]{1,12})\b").unwrap()
 });
-static ABBREVIATIONS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\b(pgs\.\s*ts|gs\.\s*ts|pgs|gs|ths|ts|bs|tp)\.").unwrap());
+static ABBREVIATIONS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"\b(?:",
+        r"(?i:n\.\s*x\.\s*b|nxb)\b\.?",
+        r"|(?i:tp\.?\s*hcm|đhqg|thpt|thcs|ubnd|hđnd|tnhh|đh|hcm)\b",
+        r"|(?i:(?:pgs|gs)\.\s*ts|pgs|gs|ths|ts|bs|tp)\.",
+        r"|(?:PGS|GS|ThS|TS|BS|TP)\b)",
+    ))
+    .unwrap()
+});
+
+fn expand_abbreviations(text: &str) -> std::borrow::Cow<'_, str> {
+    ABBREVIATIONS.replace_all(text, |c: &Captures<'_>| {
+        let token = c.get(0).unwrap();
+        let key: String = token
+            .as_str()
+            .to_lowercase()
+            .chars()
+            .filter(|ch| *ch != '.' && !ch.is_whitespace())
+            .collect();
+        let phrase = match key.as_str() {
+            "nxb" => "nhà xuất bản",
+            "pgsts" => "phó giáo sư tiến sĩ",
+            "gsts" => "giáo sư tiến sĩ",
+            "pgs" => "phó giáo sư",
+            "gs" => "giáo sư",
+            "ths" => "thạc sĩ",
+            "ts" => "tiến sĩ",
+            "bs" => "bác sĩ",
+            "tp" => "thành phố",
+            "tphcm" => "thành phố Hồ Chí Minh",
+            "hcm" => "Hồ Chí Minh",
+            "đh" => "đại học",
+            "đhqg" => "đại học quốc gia",
+            "thpt" => "trung học phổ thông",
+            "thcs" => "trung học cơ sở",
+            "ubnd" => "ủy ban nhân dân",
+            "hđnd" => "hội đồng nhân dân",
+            "tnhh" => "trách nhiệm hữu hạn",
+            _ => return token.as_str().to_owned(),
+        };
+        let mut spoken = protect(phrase.into());
+        // A period can be the only separator in "TS.Nguyễn" or "TP.Huế".
+        if token.as_str().ends_with('.') {
+            let rest = &text[token.end()..];
+            if rest.starts_with(char::is_alphanumeric) {
+                spoken.push(' ');
+            } else if !rest.trim_start().starts_with(char::is_alphanumeric) {
+                spoken.push('.');
+            }
+        }
+        spoken
+    })
+}
 static NUMERIC_RANGE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\b([0-9]+(?:[.,][0-9]+)*)[ \t]*[-–—][ \t]*([0-9]+(?:[.,][0-9]+)*)\b").unwrap()
 });
@@ -150,7 +202,7 @@ static NUMBERS: LazyLock<Regex> = LazyLock::new(|| {
 
 pub(super) const SPOKEN_SPACE: char = '\u{202f}';
 
-// Keep the words of an expanded number together during sentence recovery.
+// Keep expanded numbers and abbreviations together during sentence recovery.
 fn protect(text: String) -> String {
     text.replace(' ', "\u{202f}")
 }
@@ -188,6 +240,16 @@ fn calendar_date(day: &str, month: &str, year: Option<&str>) -> Option<String> {
 
 pub(super) fn vietnamese(text: &str) -> String {
     let text: String = text.nfc().filter(|&character| character != '\0').collect();
+    let text = expand_abbreviations(&text);
+    let text = CHAPTERS.replace_all(&text, |c: &Captures<'_>| {
+        roman(&c[2]).map_or_else(
+            || c[0].to_owned(),
+            |value| protect(format!("{} {}", &c[1], integer(&value.to_string()))),
+        )
+    });
+    if !text.bytes().any(|byte| byte.is_ascii_digit()) {
+        return text.into_owned();
+    }
     let text = ISO_DATES.replace_all(&text, |c: &Captures<'_>| {
         calendar_date(&c[3], &c[2], Some(&c[1])).unwrap_or_else(|| c[0].to_owned())
     });
@@ -213,25 +275,6 @@ pub(super) fn vietnamese(text: &str) -> String {
             clock.push_str(&format!(" {} giây", integer(second.as_str())));
         }
         protect(clock)
-    });
-    let text = CHAPTERS.replace_all(&text, |c: &Captures<'_>| {
-        roman(&c[2]).map_or_else(
-            || c[0].to_owned(),
-            |value| protect(format!("{} {}", &c[1], integer(&value.to_string()))),
-        )
-    });
-    let text = ABBREVIATIONS.replace_all(&text, |c: &Captures<'_>| {
-        let name: String = c[1].to_lowercase().split_whitespace().collect();
-        match name.as_str() {
-            "pgs.ts" => "phó giáo sư tiến sĩ",
-            "gs.ts" => "giáo sư tiến sĩ",
-            "pgs" => "phó giáo sư",
-            "gs" => "giáo sư",
-            "ths" => "thạc sĩ",
-            "ts" => "tiến sĩ",
-            "bs" => "bác sĩ",
-            _ => "thành phố",
-        }
     });
     let text = NUMERIC_RANGE.replace_all(&text, "$1 đến $2");
     let text = YEAR.replace_all(&text, |c: &Captures<'_>| {
@@ -319,5 +362,31 @@ mod tests {
             "Chương mười bốn. phó giáo sư tiến sĩ An ở thành phố Huế."
         );
         assert_eq!(vietnamese("Chương IIX và mã IV"), "Chương IIX và mã IV");
+    }
+
+    #[test]
+    fn reads_publishing_credits_and_keeps_expansions_intact() {
+        assert_eq!(
+            vietnamese("NXB Kim Đồng, Nxb Trẻ và N.X.B Giáo dục."),
+            "nhà xuất bản Kim Đồng, nhà xuất bản Trẻ và nhà xuất bản Giáo dục."
+        );
+        assert_eq!(super::vietnamese("NXB"), "nhà\u{202f}xuất\u{202f}bản");
+        assert_eq!(
+            vietnamese("N. X. B. Trẻ, NXB. Kim Đồng."),
+            "nhà xuất bản Trẻ, nhà xuất bản Kim Đồng."
+        );
+        assert_eq!(vietnamese("Gửi tới NXB."), "Gửi tới nhà xuất bản.");
+        assert_eq!(
+            vietnamese("ANXB, NXB2, NXBook và ts"),
+            "ANXB, NXB2, NXBook và ts"
+        );
+        assert_eq!(
+            vietnamese("PGS.TS.Nguyễn An, ĐHQG TP. HCM, năm 2024."),
+            "phó giáo sư tiến sĩ Nguyễn An, đại học quốc gia thành phố Hồ Chí Minh, năm hai nghìn hai mươi tư."
+        );
+        assert_eq!(
+            vietnamese("TP.Huế và TPHCM"),
+            "thành phố Huế và thành phố Hồ Chí Minh"
+        );
     }
 }

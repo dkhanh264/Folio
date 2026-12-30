@@ -1,7 +1,7 @@
 {
   "bundle": {
     "resources": {
-      "neural-assets/windows/zero-tts/": "zero-tts/",
+      "neural-assets/windows/reader-speech/": "zero-tts/",
       "zero-tts/worker.py": "zero-tts/worker.py",
       "zero-tts/voice_import.py": "zero-tts/voice_import.py",
       "zero-tts/vi_alignment.py": "zero-tts/vi_alignment.py"

@@ -1,21 +1,22 @@
-#[cfg(any(windows, target_os = "linux"))]
 use super::neural::matches_hash;
 use super::{
     neural::{ZERO_TTS, file_hash},
     zero_tts,
 };
-#[cfg(any(windows, target_os = "linux"))]
 use crate::model::VieNeuModel;
 use crate::model::{ErrorCode, LibraryError, LibraryResult, SpeechVoice};
 use serde::{Deserialize, Serialize};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
-#[cfg(any(windows, target_os = "linux"))]
-use std::process::{Command, Output};
 use std::{
     fs,
     path::{Path, PathBuf},
     sync::Mutex,
+};
+#[cfg(any(windows, target_os = "linux"))]
+use std::{
+    io::{Read, Write},
+    process::{Command, Stdio},
 };
 #[cfg(windows)]
 use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
@@ -26,7 +27,6 @@ pub struct VoicePacks {
     runtime: zero_tts::Runtime,
 }
 
-#[cfg(any(windows, target_os = "linux"))]
 const ZERO_MANIFEST: &str = include_str!("../../zero-tts/model.json");
 const ZERO_INTEGRITY: &str = "folio-verified-model.json";
 const ZERO_QUANTIZED: [&str; 3] = [
@@ -54,9 +54,49 @@ struct ImportedVoice {
     language: String,
 }
 
-#[cfg(any(windows, target_os = "linux"))]
 fn zero_manifest() -> ModelManifest {
     serde_json::from_str(ZERO_MANIFEST).expect("embedded ZeroTTS manifest")
+}
+
+#[derive(Deserialize)]
+struct Int8Source {
+    repo: String,
+    revision: String,
+    files: std::collections::HashMap<String, QuantizedFile>,
+}
+
+#[derive(Deserialize)]
+struct QuantizedFile {
+    bytes: u64,
+    sha256: String,
+}
+
+static INT8: std::sync::LazyLock<Int8Source> = std::sync::LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../zero-tts/int8.json")).expect("embedded INT8 manifest")
+});
+
+fn zero_download(key: &str) -> ModelManifest {
+    let mut manifest = zero_manifest();
+    let prefix = format!("voices/{key}/");
+    manifest
+        .files
+        .retain(|file| !file.path.starts_with("voices/") || file.path.starts_with(&prefix));
+    for file in &mut manifest.files {
+        if let Some(pinned) = INT8.files.get(&file.path) {
+            file.bytes = pinned.bytes;
+            file.sha256.clone_from(&pinned.sha256);
+        }
+    }
+    manifest
+}
+
+fn preset_manifest(key: &str) -> ModelManifest {
+    let mut manifest = zero_manifest();
+    let prefix = format!("voices/{key}/");
+    manifest
+        .files
+        .retain(|entry| entry.path.starts_with(&prefix));
+    manifest
 }
 
 impl VoicePacks {
@@ -73,10 +113,7 @@ impl VoicePacks {
     }
 
     pub fn zero_tts(&self) -> PathBuf {
-        #[cfg(any(windows, target_os = "linux"))]
-        return self.root.join("zero-tts-int8-v1");
-        #[cfg(target_os = "ios")]
-        self.runtime.model_path().to_path_buf()
+        self.root.join("zero-tts-int8-v1")
     }
 
     pub fn imported_root(&self) -> PathBuf {
@@ -144,30 +181,60 @@ impl VoicePacks {
             .ok_or_else(|| import_error("Cannot load the imported ZeroTTS voice"))
     }
 
-    #[cfg(target_os = "ios")]
-    pub fn install_zero_tts(&self) -> LibraryResult<()> {
-        verify_zero_tts(&self.zero_tts()).map_err(download_error)
+    pub fn preset_size(&self, key: &str, ready: bool) -> Option<u64> {
+        let files = preset_manifest(key).files;
+        let base = self.zero_tts();
+        if ready
+            && !files.is_empty()
+            && [base, self.imported_root()].iter().any(|root| {
+                files
+                    .iter()
+                    .all(|file| matches_hash(&root.join(&file.path), &file.sha256).unwrap_or(false))
+            })
+        {
+            return None;
+        }
+        let missing = if ready {
+            files
+        } else {
+            zero_download(key).files
+        };
+        Some(missing.iter().map(|file| file.bytes).sum())
     }
 
-    #[cfg(any(windows, target_os = "linux"))]
-    pub fn install_zero_tts(&self) -> LibraryResult<()> {
+    pub fn install_preset(&self, key: &str, report: impl Fn(u8)) -> LibraryResult<()> {
         let _install = self.install.lock().map_err(download_error)?;
-        let target = self.zero_tts();
-        if verify_zero_tts(&target).is_ok() {
+        let manifest = preset_manifest(key);
+        if manifest.files.is_empty() {
+            return Err(download_error("Unknown voice"));
+        }
+        let ready = verify_zero_tts(&self.zero_tts()).is_ok();
+        let Some(bytes) = self.preset_size(key, ready) else {
             return Ok(());
+        };
+        let mut progress = byte_progress(bytes, report);
+        if !ready {
+            return self.install_zero(key, &mut progress);
         }
         let stage = self.staging()?;
+        download_manifest(
+            "zeroweight-ai/ZeroTTS",
+            &manifest,
+            stage.path(),
+            &mut progress,
+        )?;
+        let voices = self.imported_root().join("voices");
+        fs::create_dir_all(&voices).map_err(download_error)?;
+        let folder = stage.path().join("voices").join(key);
+        publish_pack(stage, &folder, &voices.join(key))
+    }
+
+    fn install_zero(&self, key: &str, progress: &mut dyn FnMut(u64)) -> LibraryResult<()> {
+        let target = self.zero_tts();
+        let stage = self.staging()?;
         let folder = stage.path().join("zero-tts");
-        let mut manifest = zero_manifest();
-        download_manifest("zeroweight-ai/ZeroTTS", &manifest, &folder)?;
-        self.runtime.quantize(&folder).map_err(download_error)?;
-        for file in &mut manifest.files {
-            if ZERO_QUANTIZED.contains(&file.path.as_str()) {
-                let path = folder.join(&file.path);
-                file.bytes = fs::metadata(&path).map_err(download_error)?.len();
-                file.sha256 = file_hash(&path).map_err(download_error)?;
-            }
-        }
+        let manifest = zero_download(key);
+        download_manifest("zeroweight-ai/ZeroTTS", &manifest, &folder, progress)?;
         fs::write(
             folder.join("LICENSE"),
             include_str!("../../zero-tts/LICENSE"),
@@ -188,33 +255,44 @@ impl VoicePacks {
         publish_pack(stage, &folder, &target)
     }
 
-    #[cfg(any(windows, target_os = "linux"))]
     pub fn vieneu(&self, model: VieNeuModel) -> PathBuf {
         self.root.join(format!("vieneu-{}", model.mode()))
     }
 
-    #[cfg(any(windows, target_os = "linux"))]
-    pub fn install_vieneu(&self, model: VieNeuModel) -> LibraryResult<()> {
+    pub fn install_vieneu(
+        &self,
+        model: VieNeuModel,
+        name: &str,
+        report: impl Fn(u8),
+    ) -> LibraryResult<()> {
         let _install = self.install.lock().map_err(download_error)?;
-        let target = self.vieneu(model);
-        if verify_vieneu(model, &target).is_ok() {
-            return Ok(());
+        let installed = self.vieneu(model);
+        if verify_vieneu(model, &installed).is_ok() {
+            return enable_preset(&installed, name);
         }
+        // Repairs always go to user data, never to the packaged assets.
+        let target = self.root.join(format!("vieneu-{}", model.mode()));
         let stage = self.staging()?;
         let folder = stage.path().join("model");
+        let mut progress = byte_progress(shared_bytes(model), report);
         for repo in vieneu_repos(model) {
             let destination = repo.directory(&folder);
-            download_manifest(&repo.repo, &repo.manifest, &destination)?;
+            download_manifest(&repo.repo, &repo.manifest, &destination, &mut progress)?;
             if let Some(cache) = repo.cache(&folder) {
                 let refs = cache.join("refs");
                 fs::create_dir_all(&refs).map_err(download_error)?;
                 fs::write(refs.join("main"), &repo.manifest.revision).map_err(download_error)?;
             }
         }
+        #[cfg(target_os = "ios")]
+        self.runtime
+            .prepare_speakers(&folder, model)
+            .map_err(download_error)?;
+        fs::create_dir(folder.join("selected")).map_err(download_error)?;
+        enable_preset(&folder, name)?;
         publish_pack(stage, &folder, &target)
     }
 
-    #[cfg(any(windows, target_os = "linux"))]
     fn staging(&self) -> LibraryResult<tempfile::TempDir> {
         fs::create_dir_all(&self.root).map_err(download_error)?;
         tempfile::Builder::new()
@@ -224,7 +302,24 @@ impl VoicePacks {
     }
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+// The SDK already ships these speaker profiles. After the shared data is
+// installed, enabling another profile costs no network traffic. Older
+// installations with no selection directory retain all their voices.
+fn enable_preset(root: &Path, name: &str) -> LibraryResult<()> {
+    let selected = root.join("selected");
+    if selected.is_dir() {
+        fs::write(selected.join(name), []).map_err(download_error)?;
+    }
+    Ok(())
+}
+
+pub fn shared_bytes(model: VieNeuModel) -> u64 {
+    vieneu_repos(model)
+        .flat_map(|repo| repo.manifest.files)
+        .map(|f| f.bytes)
+        .sum()
+}
+
 #[derive(Deserialize)]
 struct VieNeuRepo {
     repo: String,
@@ -234,7 +329,6 @@ struct VieNeuRepo {
     hub_cache: bool,
 }
 
-#[cfg(any(windows, target_os = "linux"))]
 impl VieNeuRepo {
     // The SDK accepts a local model directory and resolves the Turbo codec
     // through huggingface_hub's offline snapshots.
@@ -253,7 +347,6 @@ impl VieNeuRepo {
     }
 }
 
-#[cfg(any(windows, target_os = "linux"))]
 fn vieneu_repos(model: VieNeuModel) -> impl Iterator<Item = VieNeuRepo> {
     let sources: &[&str] = match model {
         VieNeuModel::Turbo => &[
@@ -262,13 +355,37 @@ fn vieneu_repos(model: VieNeuModel) -> impl Iterator<Item = VieNeuRepo> {
         ],
         VieNeuModel::Nano => &[include_str!("../../vieneu/nano.json")],
     };
-    sources
-        .iter()
-        .map(|source| serde_json::from_str(source).expect("embedded VieNeu manifest"))
+    sources.iter().map(|source| {
+        let repo: VieNeuRepo = serde_json::from_str(source).expect("embedded VieNeu manifest");
+        #[cfg(target_os = "ios")]
+        let repo = mobile_repo(repo);
+        repo
+    })
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(target_os = "ios")]
+fn mobile_repo(mut repo: VieNeuRepo) -> VieNeuRepo {
+    repo.hub_cache = false;
+    repo.manifest.files.retain(|file| {
+        let name = &file.path;
+        !name.contains("tokenizer_encode")
+            && !name.contains("decode_full")
+            && name != "constants.npz"
+    });
+    repo
+}
+
+fn local_asset(path: &str) -> &str {
+    if cfg!(target_os = "ios") {
+        path.strip_prefix("onnx_update/").unwrap_or(path)
+    } else {
+        path
+    }
+}
+
 pub fn verify_vieneu(model: VieNeuModel, root: &Path) -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    zero_tts::verify_speakers(root, model)?;
     for repo in vieneu_repos(model) {
         if let Some(cache) = repo.cache(root)
             && fs::read_to_string(cache.join("refs/main")).ok().as_ref()
@@ -278,7 +395,7 @@ pub fn verify_vieneu(model: VieNeuModel, root: &Path) -> Result<(), String> {
         }
         let directory = repo.directory(root);
         for file in &repo.manifest.files {
-            let path = directory.join(&file.path);
+            let path = directory.join(local_asset(&file.path));
             if fs::metadata(&path).map_err(|e| e.to_string())?.len() != file.bytes
                 || !matches_hash(&path, &file.sha256).map_err(|e| e.to_string())?
             {
@@ -289,16 +406,39 @@ pub fn verify_vieneu(model: VieNeuModel, root: &Path) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(any(windows, target_os = "linux"))]
-fn download_manifest(repo: &str, manifest: &ModelManifest, folder: &Path) -> LibraryResult<()> {
+fn byte_progress(total: u64, report: impl Fn(u8)) -> impl FnMut(u64) {
+    let (mut bytes, mut last) = (0, 0);
+    move |size| {
+        bytes += size;
+        // Reserve 100% for the integrity check and atomic installation.
+        let percent = (bytes * 100 / total.max(1)).min(99) as u8;
+        if percent > last {
+            last = percent;
+            report(percent);
+        }
+    }
+}
+
+fn download_manifest(
+    repo: &str,
+    manifest: &ModelManifest,
+    folder: &Path,
+    progress: &mut dyn FnMut(u64),
+) -> LibraryResult<()> {
     for file in &manifest.files {
-        let path = folder.join(&file.path);
+        let path = folder.join(local_asset(&file.path));
         fs::create_dir_all(path.parent().expect("model file parent")).map_err(download_error)?;
+        let (repo, revision) =
+            if repo == "zeroweight-ai/ZeroTTS" && INT8.files.contains_key(&file.path) {
+                (INT8.repo.as_str(), &INT8.revision)
+            } else {
+                (repo, &manifest.revision)
+            };
         let url = format!(
-            "https://huggingface.co/{repo}/resolve/{}/{}",
-            manifest.revision, file.path
+            "https://huggingface.co/{repo}/resolve/{revision}/{}",
+            file.path
         );
-        download_to(&url, &path, &file.bytes.to_string())?;
+        download_to(&url, &path, file.bytes, progress)?;
         if fs::metadata(&path).map_err(download_error)?.len() != file.bytes
             || !matches_hash(&path, &file.sha256).map_err(download_error)?
         {
@@ -315,7 +455,6 @@ fn import_error(detail: impl ToString) -> LibraryError {
     LibraryError::new(ErrorCode::VoiceImportFailed, detail.to_string())
 }
 
-#[cfg(any(windows, target_os = "linux"))]
 fn publish_pack(staging: tempfile::TempDir, extracted: &Path, target: &Path) -> LibraryResult<()> {
     let old = staging.path().join("previous");
     if target.exists() {
@@ -337,39 +476,85 @@ fn publish_pack(staging: tempfile::TempDir, extracted: &Path, target: &Path) -> 
 }
 
 #[cfg(any(windows, target_os = "linux"))]
-fn download_to(url: &str, path: &Path, max_bytes: &str) -> LibraryResult<()> {
-    command_ok(
-        curl_command()?
-            .args([
-                "--disable",
-                "--silent",
-                "--show-error",
-                "--fail",
-                "--location",
-                "--proto",
-                "=https",
-                "--proto-redir",
-                "=https",
-                "--connect-timeout",
-                "15",
-                "--max-time",
-                "300",
-                "--max-filesize",
-                max_bytes,
-                "--output",
-            ])
-            .arg(path)
-            .arg(url)
-            .output(),
-    )
+fn download_to(
+    url: &str,
+    path: &Path,
+    expected: u64,
+    progress: &mut dyn FnMut(u64),
+) -> LibraryResult<()> {
+    let mut file = fs::File::create(path).map_err(download_error)?;
+    let mut curl = curl_command()?
+        .args([
+            "--disable",
+            "--silent",
+            "--show-error",
+            "--fail",
+            "--location",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--connect-timeout",
+            "15",
+            "--max-time",
+            "300",
+            "--max-filesize",
+            &expected.max(65536).to_string(),
+        ])
+        .arg(url)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(download_error)?;
+    let copy = (|| {
+        let mut stream = curl
+            .stdout
+            .take()
+            .expect("piped curl output")
+            .take(expected + 1);
+        let mut buffer = [0; 65536];
+        loop {
+            let size = stream.read(&mut buffer)?;
+            if size == 0 {
+                return Ok::<(), std::io::Error>(());
+            }
+            file.write_all(&buffer[..size])?;
+            progress(size as u64);
+        }
+    })();
+    if copy.is_err() {
+        let _ = curl.kill();
+    }
+    let output = curl.wait_with_output().map_err(download_error)?;
+    copy.map_err(download_error)?;
+    if !output.status.success() {
+        return Err(download_error(String::from_utf8_lossy(&output.stderr)));
+    }
+    Ok(())
 }
 
-#[cfg(any(windows, target_os = "linux"))]
 pub fn verify_zero_tts(root: &Path) -> Result<(), String> {
-    let original = zero_manifest();
+    let mut original = zero_manifest();
     let bytes = fs::read(root.join(ZERO_INTEGRITY)).map_err(|error| error.to_string())?;
     let installed: ModelManifest =
         serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+    if installed.files.len() != original.files.len() {
+        // New packs include only the selected speaker. Older installs had all eight.
+        let key = installed
+            .files
+            .iter()
+            .find_map(|f| {
+                f.path
+                    .strip_prefix("voices/")?
+                    .split_once('/')
+                    .map(|(key, _)| key)
+            })
+            .ok_or("Missing ZeroTTS preset")?;
+        let prefix = format!("voices/{key}/");
+        original
+            .files
+            .retain(|file| !file.path.starts_with("voices/") || file.path.starts_with(&prefix));
+    }
     if installed.revision != original.revision || installed.files.len() != original.files.len() {
         return Err("ZeroTTS package version mismatch".into());
     }
@@ -388,34 +573,6 @@ pub fn verify_zero_tts(root: &Path) -> Result<(), String> {
             || !matches_hash(&path, &entry.sha256).map_err(|error| error.to_string())?
         {
             return Err(format!("Invalid SHA-256 for ZeroTTS asset {}", entry.path));
-        }
-    }
-    Ok(())
-}
-
-#[cfg(target_os = "ios")]
-pub fn verify_zero_tts(root: &Path) -> Result<(), String> {
-    // Models are pre-verified during packaging and sealed in the signed app bundle.
-    let manifest: ModelManifest = serde_json::from_slice(
-        &fs::read(root.join(ZERO_INTEGRITY)).map_err(|error| error.to_string())?,
-    )
-    .map_err(|error| error.to_string())?;
-    let original: ModelManifest = serde_json::from_str(include_str!("../../zero-tts/model.json"))
-        .expect("embedded ZeroTTS manifest");
-    if manifest.revision != original.revision || manifest.files.len() != original.files.len() {
-        return Err("ZeroTTS package version mismatch".into());
-    }
-    for (entry, original) in manifest.files.iter().zip(&original.files) {
-        let quantized = ZERO_QUANTIZED.contains(&entry.path.as_str());
-        if entry.path != original.path
-            || (!quantized && entry != original)
-            || (quantized && (entry.bytes == 0 || entry.bytes >= original.bytes))
-            || fs::metadata(root.join(&entry.path))
-                .map_err(|error| error.to_string())?
-                .len()
-                != entry.bytes
-        {
-            return Err(format!("Invalid bundled ZeroTTS model file {}", entry.path));
         }
     }
     Ok(())
@@ -441,11 +598,34 @@ fn curl_command() -> LibraryResult<Command> {
         .ok_or_else(|| download_error("The Folio package is missing curl"))
 }
 
-#[cfg(any(windows, target_os = "linux"))]
-fn command_ok(output: std::io::Result<Output>) -> LibraryResult<()> {
-    let output = output.map_err(download_error)?;
-    if !output.status.success() {
-        return Err(download_error(String::from_utf8_lossy(&output.stderr)));
+#[cfg(target_os = "ios")]
+fn download_to(
+    url: &str,
+    path: &Path,
+    expected: u64,
+    mut progress: &mut dyn FnMut(u64),
+) -> LibraryResult<()> {
+    use std::ffi::{CString, c_char, c_void};
+    unsafe extern "C" {
+        fn folio_download_voice(
+            source: *const c_char,
+            destination: *const c_char,
+            bytes: u64,
+            state: *mut c_void,
+            progress: extern "C" fn(*mut c_void, u64),
+        ) -> bool;
+    }
+    extern "C" fn update(state: *mut c_void, bytes: u64) {
+        // SAFETY: the synchronous native bridge only calls back on this thread
+        // during the lifetime of the mutable reference below.
+        let report = unsafe { &mut *state.cast::<&mut dyn FnMut(u64)>() };
+        report(bytes);
+    }
+    let source = CString::new(url).map_err(download_error)?;
+    let target = CString::new(path.as_os_str().as_encoded_bytes()).map_err(download_error)?;
+    let state = std::ptr::from_mut(&mut progress).cast();
+    if !unsafe { folio_download_voice(source.as_ptr(), target.as_ptr(), expected, state, update) } {
+        return Err(download_error("Cannot download voice assets"));
     }
     Ok(())
 }

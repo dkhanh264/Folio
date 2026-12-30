@@ -1,4 +1,4 @@
-"""Stage ZeroTTS and the Vietnamese alignment model for the signed app bundle."""
+"""Stage Vina Micro and the Vietnamese alignment model for the signed app bundle."""
 
 import argparse
 import hashlib
@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import plistlib
 import shutil
+import runpy
 import subprocess
 import sys
 import tarfile
@@ -23,20 +24,12 @@ XC_HASH = "6e35088e42c7ccbacea6377d198cca5e0e05262b11f17c9225af445a5bbb5c5e"
 SHERPA_LICENSE_HASH = "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
 XC_DEST = ROOT / "sherpa-onnx.xcframework"
 VOICE_DIR = ROOT / "neural-assets" / "ios" / "zero-tts"
-INTEGRITY = "folio-verified-model.json"
 ALIGNMENT_FILES = [
     "tokens.txt",
     "encoder-epoch-12-avg-8.int8.onnx",
     "decoder-epoch-12-avg-8.onnx",
     "joiner-epoch-12-avg-8.int8.onnx",
 ]
-QUANTIZED = {
-    "onnx/text_encoder.onnx",
-    "onnx/prefix_step.onnx",
-    "onnx/local_frame_decode.onnx",
-}
-
-
 def digest(path):
     with path.open("rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()
@@ -67,52 +60,45 @@ def download(url, path, sha256, size=None):
         draft.unlink(missing_ok=True)
 
 
-def verify_model(model, original, manifest):
-    if manifest["revision"] != original["revision"] or len(manifest["files"]) != len(original["files"]):
-        raise ValueError("ZeroTTS model does not match the pinned revision")
-    for before, after in zip(original["files"], manifest["files"], strict=True):
-        name = before["path"]
-        if (name != after["path"]
-                or (name not in QUANTIZED and before != after)
-                or (name in QUANTIZED and not 0 < after["bytes"] < before["bytes"])):
-            raise ValueError(f"Invalid ZeroTTS manifest entry {name}")
-        path = model / name
-        if path.stat().st_size != after["bytes"] or digest(path) != after["sha256"]:
-            raise ValueError(f"Invalid ZeroTTS asset {name}")
+def speaker_assets(destination):
+    """Convert just the pinned speaker profiles at build time. No Python runs on iOS."""
+    import numpy as np
 
-
-def model_assets(model, desktop_model):
-    original = json.loads((SOURCE / "model.json").read_bytes())
-    revision = original["revision"]
-    if desktop_model:
-        manifest = json.loads((desktop_model / INTEGRITY).read_bytes())
-        verify_model(desktop_model, original, manifest)
-        for entry in manifest["files"]:
-            path = model / entry["path"]
-            path.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(desktop_model / entry["path"], path)
-    else:
-        manifest = original
-        url = f"https://huggingface.co/zeroweight-ai/ZeroTTS/resolve/{revision}"
-        for entry in manifest["files"]:
-            name = entry["path"]
-            asset = download(f"{url}/{name}", CACHE / revision / name, entry["sha256"], entry["bytes"])
-            path = model / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(asset, path)
-        subprocess.run([sys.executable, str(SOURCE / "worker.py"), "quantize", str(model)], check=True)
-        for entry in manifest["files"]:
-            if entry["path"] in QUANTIZED:
-                path = model / entry["path"]
-                entry.update(bytes=path.stat().st_size, sha256=digest(path))
-
-    verify_model(model, json.loads((SOURCE / "model.json").read_bytes()), manifest)
-    (model / INTEGRITY).write_text(json.dumps(manifest), encoding="utf-8")
-    shutil.copyfile(SOURCE / "LICENSE", model / "LICENSE")
-    shutil.copyfile(SOURCE / "NOTICE", model / "NOTICE")
-    licenses = model / "LICENSES"
-    licenses.mkdir()
-    shutil.copyfile(SOURCE / "MOSS-Apache-2.0.txt", licenses / "MOSS-Audio-Tokenizer-Apache-2.0.txt")
+    mobile = runpy.run_path(str(ROOT.parent / "scripts/prepare-android-voices.py"))
+    sdk = mobile["SDK"]
+    wheel = download(sdk["url"], CACHE / "vieneu-3.8.7.whl", sdk["sha256"], sdk["bytes"])
+    destination.mkdir()
+    (destination / "phones.json").write_bytes(mobile["lexicon"]())
+    dist = mobile["distribution"]("sea-g2p")
+    license_path, = [p for p in dist.files if "licenses" in p.parts and p.name == "LICENSE"]
+    shutil.copyfile(dist.locate_file(license_path), destination / "sea-g2p-LICENSE")
+    with ZipFile(wheel) as archive:
+        for name in ("LICENSE", "NOTICE"):
+            (destination / ("vieneu-" + name)).write_bytes(
+                archive.read(f"vieneu-3.8.7.dist-info/licenses/{name}"))
+        for mode, filename in (("nano", "constants.npz"), ("turbo", "vieneu_v3_heads.npz")):
+            folder = destination / ("v3" + mode)
+            folder.mkdir()
+            profiles = json.loads(archive.read(f"vieneu/assets/voices_v3_{mode}.json"))["presets"]
+            entry, = [f for f in mobile["files"](mode) if f["path"] == filename]
+            weights = download(entry["url"], CACHE / filename, entry["sha256"], entry["bytes"])
+            with np.load(weights, allow_pickle=False) as data:
+                if mode == "nano":
+                    np.concatenate([data["null_spk"].flatten(), data["null_style"].flatten()]).astype("<f4").tofile(folder / "null.f32")
+                    for name, profile in profiles.items():
+                        values = np.concatenate([profile["speaker_emb"], np.ravel(profile["style"])])
+                        assert values.size == 192 + 50 * 256
+                        values.astype("<f4").tofile(folder / (name + ".f32"))
+                else:
+                    mobile["projection"](folder / "projection.onnx")
+                    for name, profile in profiles.items():
+                        x = np.asarray(profile["speaker_emb"], dtype=np.float32)
+                        y = data["xvec_w"] @ x + data["xvec_b"]
+                        z = (y - y.mean()) / np.sqrt(y.var() + data["xvec_ln_eps"])
+                        anchor = z * data["xvec_ln_w"] + data["xvec_ln_b"]
+                        assert anchor.shape == (768,)
+                        (folder / (name + ".json")).write_text(json.dumps(
+                            dict(anchor=anchor.tolist(), codes=profile["codes"])), encoding="utf8")
 
 
 def alignment_assets(destination):
@@ -179,25 +165,26 @@ def verify_ipa(path):
         info = plistlib.loads(ipa.read(plist))
         if "iPhoneOS" not in info.get("CFBundleSupportedPlatforms", []):
             raise ValueError("Expected an iPhone device IPA")
-        model = app + "assets/zero-tts/model/"
-        manifest = json.loads(ipa.read(model + INTEGRITY))
-        staged = json.loads((VOICE_DIR / "model" / INTEGRITY).read_bytes())
-        if manifest != staged:
-            raise ValueError("IPA model manifest differs from staged model")
-        for entry in manifest["files"]:
-            with ipa.open(model + entry["path"]) as asset:
-                if hashlib.file_digest(asset, "sha256").hexdigest() != entry["sha256"]:
-                    raise ValueError(f"IPA includes invalid ZeroTTS asset {entry['path']}")
+        micro = json.loads((ROOT / "vina/micro.json").read_bytes())
+        with ipa.open(app + "assets/zero-tts/micro/" + micro["path"]) as asset:
+            if hashlib.file_digest(asset, "sha256").hexdigest() != micro["sha256"]:
+                raise ValueError("Invalid Vina Micro model in IPA")
+        if any(name.startswith(app + "assets/zero-tts/model/") for name in ipa.namelist()):
+            raise ValueError("Unexpected bundled ZeroTTS model")
         for name in ALIGNMENT_FILES:
             if ipa.getinfo(app + "assets/zero-tts/vi-align/" + name).file_size <= 0:
                 raise ValueError(f"IPA alignment asset is empty: {name}")
+        for entry in (VOICE_DIR / "speakers").rglob("*"):
+            if entry.is_file():
+                name = app + "assets/zero-tts/" + entry.relative_to(VOICE_DIR).as_posix()
+                if ipa.getinfo(name).file_size != entry.stat().st_size:
+                    raise ValueError(f"Invalid speaker data: {name}")
         ipa.getinfo(app + "Frameworks/SherpaOnnxC.framework/SherpaOnnxC")
-        print(f"Verified ZeroTTS assets and iPhone device bundle in {path}")
+        print(f"Verified Vina Micro assets and iPhone device bundle in {path}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--desktop-model", type=Path, help="Reuse a verified Folio INT8 model directory")
     parser.add_argument("--assets-only", action="store_true", help="Skip the Xcode framework on a desktop test host")
     parser.add_argument("--verify-ipa", type=Path, help="Verify the resulting device IPA contents")
     args = parser.parse_args()
@@ -211,13 +198,14 @@ def main():
         stage = Path(tmp)
         bundled = stage / "zero-tts"
         bundled.mkdir()
-        model_assets(bundled / "model", args.desktop_model)
+        runpy.run_path(str(ROOT.parent / "scripts/prepare-default-voice.py"))["prepare_micro"](bundled / "micro")
         alignment_assets(bundled / "vi-align")
+        speaker_assets(bundled / "speakers")
         publish(bundled, VOICE_DIR, stage)
     if not args.assets_only:
         prepare_framework()
     size = sum(file.stat().st_size for file in VOICE_DIR.rglob("*") if file.is_file())
-    print(f"Staged {size / 1024 ** 2:.0f} MiB of ZeroTTS and Vietnamese alignment assets")
+    print(f"Staged {size / 1024 ** 2:.0f} MiB of Vina Micro and Vietnamese alignment assets")
 
 
 if __name__ == "__main__":

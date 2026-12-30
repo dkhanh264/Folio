@@ -1,0 +1,40 @@
+vina-tts
+Copyright 2026 The vina-tts contributors
+
+This product includes software and models developed by
+Pham Nguyen Ngoc Bao (https://github.com/pnnbao97/VieNeu-TTS).
+
+VieNeu-TTS
+Copyright 2025-2026 Pham Nguyen Ngoc Bao
+Licensed under the Apache License, Version 2.0.
+Used here: the network design, the VieNeu-TTS v3 Turbo weights (downloaded from
+https://huggingface.co/pnnbao-ump/VieNeu-TTS-v3-Turbo and repacked), the 25
+preset voices (repacked in crates/vina-tts/data/voices.json.z), and the rules
+for pauses and for detecting runaway speech.
+Changed: the weights are repacked. vina-tts-micro (speech.vina in the releases)
+holds them trained further by this project with tools/improve and rounded to
+4 bits. crates/vina-tts/data/moods.bin holds five directions learnt by this
+project with those weights.
+
+sea-g2p (https://github.com/pnnbao97/sea-g2p, commit
+5d805f484a5c4ec1c91b72a3ebcb65f76f64777b)
+Licensed under the Apache License, Version 2.0.
+crates/vina-g2p is a modified copy, reduced to Vietnamese and English. Its
+pronunciation dictionary is repacked in crates/vina-g2p/data/vi_en.vdic.
+
+MOSS-Audio-Tokenizer-Nano
+(https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano), OpenMOSS Team
+Licensed under the Apache License, Version 2.0.
+Used here: the network design and the weights (repacked, and in vina-tts-micro
+rounded to 16 and 8 bits).
+
+The voice-cloning files published with VieNeu-TTS v3 Turbo include a CAM++
+speaker encoder and the resemble-enhance denoiser. vina-tts-micro (clone.vina in
+the releases) holds them with weights rounded to 8 bits; otherwise unmodified.
+
+Word lists in crates/vina-g2p/src/lang came with sea-g2p, which names their
+sources: google-10000-english (en/top_words.txt) and Viet74K
+(vi/vi_bigrams.txt).
+
+Released programs contain Rust crates under their own licences, listed in the
+file THIRD-PARTY-LICENSES.txt of each release (made by tools/third_party.py).

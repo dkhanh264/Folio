@@ -4,6 +4,45 @@
 #include <stdatomic.h>
 #include <stdbool.h>
 
+// Called from a Rust blocking worker. NSURLSession owns the temporary file.
+// Only the calling worker reports progress, never a URL session delegate.
+bool folio_download_voice(const char *source, const char *destination, uint64_t bytes,
+                          void *state, void (*progress)(void *, uint64_t)) {
+    @autoreleasepool {
+        NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:source]];
+        if (![url.scheme isEqualToString:@"https"]) return false;
+        NSURL *output = [NSURL fileURLWithPath:[NSString stringWithUTF8String:destination]];
+        NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+        config.timeoutIntervalForRequest = 60;
+        config.timeoutIntervalForResource = 900;
+        NSURLSession *session = [NSURLSession sessionWithConfiguration:config];
+        dispatch_semaphore_t complete = dispatch_semaphore_create(0);
+        __block BOOL saved = NO;
+        NSURLSessionDownloadTask *task = [session downloadTaskWithURL:url completionHandler:
+            ^(NSURL *file, NSURLResponse *response, NSError *error) {
+                if (!error && file && [response.URL.scheme isEqualToString:@"https"] &&
+                    [(NSHTTPURLResponse *)response statusCode] == 200) {
+                    saved = [NSFileManager.defaultManager moveItemAtURL:file toURL:output error:nil];
+                }
+                dispatch_semaphore_signal(complete);
+            }];
+        [task resume];
+        uint64_t previous = 0;
+        while (dispatch_semaphore_wait(complete, dispatch_time(DISPATCH_TIME_NOW, 150 * NSEC_PER_MSEC))) {
+            int64_t received = task.countOfBytesReceived;
+            if (received <= 0) continue;
+            if ((uint64_t)received > bytes) { [task cancel]; continue; }
+            if ((uint64_t)received > previous) {
+                progress(state, (uint64_t)received - previous);
+                previous = (uint64_t)received;
+            }
+        }
+        [session finishTasksAndInvalidate];
+        if (saved && bytes > previous) progress(state, bytes - previous);
+        return saved;
+    }
+}
+
 @interface FolioAudioTimeline : NSObject {
 @public
     _Atomic(int64_t) completed;

@@ -9,7 +9,7 @@ use std::{
     collections::{HashMap, VecDeque, hash_map::Entry},
     path::PathBuf,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
@@ -20,31 +20,43 @@ use tauri::ipc::Channel;
 const PREPARATION_LEASE: Duration = Duration::from_secs(60);
 
 pub fn voices(pack: Option<&VoicePacks>) -> VoiceLibrary {
-    let installed = pack.filter(|pack| verify_zero_tts(&pack.zero_tts()).is_ok());
-    let library = VoiceLibrary {
-        vie_neu_downloadable: Vec::new(),
-        voices: if let Some(pack) = installed {
-            neural::Voice::catalog()
-                .chain(pack.imported_voices())
-                .collect()
+    let mut library = VoiceLibrary::default();
+    let Some(store) = pack else { return library };
+    let ready = verify_zero_tts(&store.zero_tts()).is_ok();
+    for voice in neural::Voice::catalog() {
+        let key = voice
+            .id
+            .strip_prefix(neural::ZERO_TTS)
+            .expect("built-in preset");
+        if let Some(bytes) = store.preset_size(key, ready) {
+            library.downloads.push(VoiceDownload { voice, bytes });
         } else {
-            Vec::new()
-        },
-        zero_tts_downloadable: !cfg!(target_os = "ios") && pack.is_some() && installed.is_none(),
-    };
-    #[cfg(any(windows, target_os = "linux"))]
-    if let Some(store) = pack {
-        let mut library = library;
-        for model in VieNeuModel::ALL {
-            if super::packs::verify_vieneu(model, &store.vieneu(model)).is_ok() {
-                library
-                    .voices
-                    .extend(model.presets().iter().map(|name| model.describe(name)));
+            library.voices.push(voice);
+        }
+    }
+    if ready {
+        library.voices.extend(store.imported_voices());
+    }
+    for model in VieNeuModel::ALL {
+        let root = store.vieneu(model);
+        let present = super::packs::verify_vieneu(model, &root).is_ok();
+        let bytes = if present {
+            0
+        } else {
+            super::packs::shared_bytes(model)
+        };
+        let selected = root.join("selected");
+        for name in model.presets() {
+            let voice = model.describe(name);
+            if present && (!selected.is_dir() || selected.join(name).is_file()) {
+                library.voices.push(voice);
             } else {
-                library.vie_neu_downloadable.push(model);
+                library.downloads.push(VoiceDownload { voice, bytes });
             }
         }
-        return library;
+    }
+    if store.runtime().micro().join("speech.vina").is_file() {
+        library.voices.extend(super::vina::catalog());
     }
     library
 }
@@ -107,16 +119,18 @@ impl SpeechEngine {
         options: SpeechOptions,
     ) -> LibraryResult<()> {
         check_batch(&batch)?;
-        if session.is_empty() || batch.sentences.is_empty() || batch.sentences.len() > 2 {
+        if session.is_empty() || batch.sentences.len() > 2 {
             return Err(failed("Invalid speech preparation"));
         }
         let voice = self.resolve_voice(options.voice_id.as_deref())?;
         #[cfg(any(windows, target_os = "linux"))]
         {
             let store = self.packs.as_ref().ok_or_else(unavailable)?;
-            let path = voice
-                .vieneu()
-                .map_or_else(|| store.zero_tts(), |id| store.vieneu(id));
+            let path = match voice.engine() {
+                neural::Engine::Zero => store.zero_tts(),
+                neural::Engine::VieNeu(id) => store.vieneu(id),
+                neural::Engine::Vina => store.runtime().micro(),
+            };
             if !path.is_dir() {
                 return Err(unavailable());
             }
@@ -155,8 +169,8 @@ impl SpeechEngine {
                 .and_then(|packs| packs.imported_voice(key))
                 .map(neural::Voice::Imported)
                 .ok_or_else(|| failed("Imported ZeroTTS voice is unavailable"))
-        } else if id.starts_with("vieneu:") {
-            neural::Voice::from_id(id).ok_or_else(|| failed("Unknown VieNeu voice"))
+        } else if id.starts_with("vieneu:") || id.starts_with("vina:") {
+            neural::Voice::from_id(id).ok_or_else(|| failed("Unknown offline voice"))
         } else {
             Ok(neural::Voice::from_id(id).unwrap_or_default())
         }
@@ -204,6 +218,7 @@ struct Session {
     requested: bool,
     deadline: Option<Instant>,
     cancelled: Arc<AtomicBool>,
+    flow: Arc<Mutex<super::phrasing::ReadingFlow>>,
     prepared: HashMap<String, Option<Result<neural::Audio, String>>>,
 }
 
@@ -236,6 +251,7 @@ impl Session {
             requested: !batch.complete,
             deadline,
             cancelled: Arc::new(AtomicBool::new(false)),
+            flow: Default::default(),
             prepared: HashMap::new(),
         }
     }
@@ -249,7 +265,7 @@ impl Session {
     fn matches_preparation(&self, id: &str, batch: &SpeechBatch, voice: &neural::Voice) -> bool {
         self.events.is_none()
             && self.id == id
-            && self.voice.vieneu() == voice.vieneu()
+            && self.voice.engine() == voice.engine()
             && self.voice.key() == voice.key()
             && self.queue.len() <= batch.sentences.len()
             && self
@@ -257,7 +273,10 @@ impl Session {
                 .iter()
                 .zip(&batch.sentences)
                 .all(|(prepared, requested)| {
-                    prepared.id == requested.id && prepared.text == requested.text
+                    prepared.id == requested.id
+                        && prepared.text == requested.text
+                        && prepared.pause_ms == requested.pause_ms
+                        && prepared.delivery == requested.delivery
                 })
     }
 
@@ -316,11 +335,22 @@ fn prepare_neural(session: &mut Session, worker: &neural::Worker, sender: &Sende
     let output = sender.clone();
     let id = sentence.id.clone();
     let run = Arc::clone(&session.cancelled);
+    let pause_ms = sentence.pause_ms.unwrap_or(130).min(800);
+    let source = sentence.text.clone();
+    let delivery = sentence.delivery;
+    let flow = Arc::clone(&session.flow);
     let request = neural::Job {
         voice: session.voice.clone(),
         text: sentence.text.clone(),
         cancelled: Arc::clone(&session.cancelled),
-        respond: Box::new(move |result| {
+        respond: Box::new(move |mut result| {
+            // The cache holds the original clip. Its position in this paragraph
+            // determines the pause, including when Windows primes the player.
+            if let Ok(audio) = &mut result {
+                flow.lock()
+                    .expect("speech flow")
+                    .prepare(audio, &source, delivery, pause_ms);
+            }
             let _ = output.send(Message::WaveReady(run, id, result));
         }),
     };
@@ -345,7 +375,7 @@ fn open_player(
         generation,
         8,
         #[cfg(target_os = "linux")]
-        if session.voice.vieneu() == Some(VieNeuModel::Nano) {
+        if session.voice.engine() == neural::Engine::VieNeu(VieNeuModel::Nano) {
             24_000
         } else {
             48_000
@@ -378,7 +408,7 @@ fn refill_neural(
             break;
         }
         let offline_error = |detail: String| {
-            let code = if current.voice.vieneu().is_some() {
+            let code = if current.voice.engine() != neural::Engine::Zero {
                 ErrorCode::SpeechFailed
             } else {
                 ErrorCode::ZeroTtsUnavailable
@@ -423,14 +453,13 @@ fn run(receiver: Receiver<Message>, sender: Sender<Message>, mut worker: neural:
             .and_then(|session| session.neural.as_ref())
         {
             let tick = Duration::from_millis(
-                if cfg!(any(target_os = "linux", target_os = "ios"))
-                    && session
-                        .as_ref()
-                        .is_some_and(|session| session.playback_started)
+                if player.needs_word_clock()
+                    || (cfg!(any(target_os = "linux", target_os = "ios"))
+                        && session
+                            .as_ref()
+                            .is_some_and(|session| session.playback_started))
                 {
                     15
-                } else if player.needs_word_clock() {
-                    30
                 } else {
                     250
                 },
@@ -459,6 +488,14 @@ fn run(receiver: Receiver<Message>, sender: Sender<Message>, mut worker: neural:
             },
         };
         if let Message::Prepare(id, batch, options, voice) = message {
+            // An empty preparation warms only the model. Never displace live audio.
+            if batch.sentences.is_empty() {
+                if session.is_none() {
+                    worker.warm(voice);
+                    release_at = Some(Instant::now() + PREPARATION_LEASE);
+                }
+                continue;
+            }
             if session
                 .as_ref()
                 .is_none_or(|current| current.events.is_none())
@@ -545,7 +582,9 @@ fn run(receiver: Receiver<Message>, sender: Sender<Message>, mut worker: neural:
                     current.notify(SpeechEvent::Ended);
                     let preparation = current.events.is_none();
                     session = None;
-                    if matches!(control, SpeechControl::Stop)
+                    if cfg!(windows) && !preparation {
+                        release_at = Some(Instant::now() + Duration::from_secs(45));
+                    } else if matches!(control, SpeechControl::Stop)
                         || (cfg!(target_os = "ios") && !preparation)
                     {
                         worker.release();
@@ -578,6 +617,18 @@ fn run(receiver: Receiver<Message>, sender: Sender<Message>, mut worker: neural:
                         .is_some_and(|neural| neural.serial == serial) =>
                 {
                     match signal {
+                        #[cfg(windows)]
+                        Signal::SetPaused(paused) => {
+                            if current.paused != paused && current.events.is_some() {
+                                let action = if paused {
+                                    SpeechControl::Pause
+                                } else {
+                                    SpeechControl::Resume
+                                };
+                                let _ = sender.send(Message::Control(current.id.clone(), action));
+                            }
+                            Ok(())
+                        }
                         Signal::Changed if current.paused => Ok(()),
                         Signal::Changed => {
                             let result = current
@@ -595,6 +646,7 @@ fn run(receiver: Receiver<Message>, sender: Sender<Message>, mut worker: neural:
                                     id: id.clone(),
                                     voice: current.voice.describe(),
                                 });
+                                notify_word(current);
                             }
                             result.map(|_| ())
                         }
@@ -658,6 +710,10 @@ fn run(receiver: Receiver<Message>, sender: Sender<Message>, mut worker: neural:
         {
             current.notify(SpeechEvent::Ended);
             session = None;
+            #[cfg(windows)]
+            {
+                release_at = Some(Instant::now() + Duration::from_secs(45));
+            }
             #[cfg(target_os = "ios")]
             worker.release();
         }
@@ -668,32 +724,156 @@ fn poll_playback(session: Option<&mut Session>) -> Message {
     let Some(current) = session else {
         return Message::Tick;
     };
-    let Some(player) = &mut current.neural else {
-        return Message::Tick;
-    };
     #[cfg(any(target_os = "linux", target_os = "ios"))]
-    if let Some(signal) = player.poll() {
+    if let Some(player) = &mut current.neural
+        && let Some(signal) = player.poll()
+    {
         return Message::PcmPlayback(player.serial, signal);
     }
-    if let Ok(Some((id, word))) = player.spoken_word() {
+    notify_word(current);
+    Message::Tick
+}
+
+fn notify_word(current: &mut Session) {
+    if let Some(player) = &mut current.neural
+        && let Ok(Some((id, word))) = player.spoken_word()
+    {
         current.notify(SpeechEvent::WordBoundary {
             id,
             start: word.start,
             end: word.end,
         });
     }
-    Message::Tick
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn every_voice_has_a_unique_display_name_and_sample() {
+        let mut samples: HashMap<String, String> =
+            serde_json::from_str(include_str!("../../../src/reader/voiceSamples.json")).unwrap();
+        let mut names = std::collections::HashSet::new();
+        let others = VieNeuModel::ALL
+            .into_iter()
+            .flat_map(|model| model.presets().iter().map(move |name| model.describe(name)));
+        for voice in neural::Voice::catalog()
+            .chain(others)
+            .chain(super::super::vina::catalog())
+        {
+            assert!(names.insert(voice.name.clone()), "{}", voice.name);
+            assert!(samples.remove(&voice.id).is_some(), "{}", voice.id);
+        }
+        assert!(samples.is_empty());
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    #[ignore = "needs a speech runtime and an installed Nano model in FOLIO_TEST_DATA"]
+    fn shared_speakers_reuse_the_model_and_preserve_legacy_installs() {
+        use std::fs;
+        let data = tempfile::tempdir().unwrap();
+        let runtime = zero_tts::Runtime::find(Some(&std::env::current_dir().unwrap())).unwrap();
+        let store = VoicePacks::new(data.path().to_owned(), runtime);
+        let model = VieNeuModel::Nano;
+        let fixture = PathBuf::from(std::env::var_os("FOLIO_TEST_DATA").unwrap())
+            .join("voices/vieneu-v3nano");
+        let root = data.path().join("voices/vieneu-v3nano");
+        fs::create_dir_all(&root).unwrap();
+        for entry in fs::read_dir(fixture).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_type().unwrap().is_file() {
+                fs::copy(entry.path(), root.join(entry.file_name())).unwrap();
+            }
+        }
+        // Older installs have no selection folder and keep every voice.
+        let legacy = voices(Some(&store));
+        let is_nano = |voice: &&SpeechVoice| voice.id.starts_with("vieneu:v3nano:");
+        assert_eq!(
+            legacy.voices.iter().filter(is_nano).count(),
+            model.presets().len()
+        );
+        fs::create_dir(root.join("selected")).unwrap();
+        store
+            .install_vieneu(model, "Ái Hân", |_| panic!("unexpected download"))
+            .unwrap();
+        let current = voices(Some(&store));
+        let names: Vec<_> = current
+            .voices
+            .iter()
+            .filter(is_nano)
+            .map(|v| v.name.as_str())
+            .collect();
+        assert_eq!(names, ["Ái Hân"]);
+        let others = current
+            .downloads
+            .iter()
+            .filter(|offer| is_nano(&&offer.voice))
+            .collect::<Vec<_>>();
+        assert_eq!(others.len(), model.presets().len() - 1);
+        assert!(others.iter().all(|offer| offer.bytes == 0));
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    #[ignore = "requires bundled Vina Micro and speech runtime"]
+    fn clean_install_only_offers_vina_offline() {
+        let data = tempfile::tempdir().unwrap();
+        let runtime = zero_tts::Runtime::find(Some(&std::env::current_dir().unwrap())).unwrap();
+        let store = VoicePacks::new(data.path().to_owned(), runtime);
+        let library = voices(Some(&store));
+        assert_eq!(library.voices.len(), 25);
+        assert_eq!(library.voices[0].id, "vina:micro:Mai Anh");
+        assert!(
+            library
+                .voices
+                .iter()
+                .all(|v| v.id.starts_with("vina:micro:"))
+        );
+        assert_eq!(library.downloads.len(), 44);
+        assert!(library.downloads.iter().all(|v| v.bytes > 200_000_000));
+        assert!(!data.path().join("voices").exists());
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    #[ignore = "requires network to download ZeroTTS and two voices"]
+    fn clean_install_can_download_and_share_zero() {
+        let data = tempfile::tempdir().unwrap();
+        let runtime = zero_tts::Runtime::find(Some(&std::env::current_dir().unwrap())).unwrap();
+        let store = VoicePacks::new(data.path().to_owned(), runtime);
+        let last = std::cell::Cell::new(0);
+        store
+            .install_preset("maichi", |percent| assert!(percent > last.replace(percent)))
+            .unwrap();
+        assert_eq!(last.get(), 99);
+        let library = voices(Some(&store));
+        assert_eq!(library.voices.len(), 26);
+        let offer = library
+            .downloads
+            .iter()
+            .find(|v| v.voice.name == "Bảo Trang")
+            .unwrap();
+        assert!(offer.bytes < 32_000);
+        let cancel = AtomicBool::new(false);
+        let mut synth = zero_tts::Synthesizer::open(&store, neural::Engine::Zero, &cancel).unwrap();
+        let text = "Nắng vàng trải nhẹ trên con đường nhỏ.";
+        let first = synth.generate(text, "maichi", &cancel, &cancel).unwrap();
+        store.install_preset("baotrang", |_| {}).unwrap();
+        assert_eq!(voices(Some(&store)).voices.len(), 27);
+        let other = synth.generate(text, "baotrang", &cancel, &cancel).unwrap();
+        assert!(first.wave != other.wave);
+    }
+
     #[test]
     fn preparation_reuses_only_the_same_voice_and_sentence_prefix() {
         let batch = |text: &str| SpeechBatch {
             sentences: vec![SpokenSentence {
                 id: "opening".into(),
+                pause_ms: None,
+                delivery: None,
                 text: text.into(),
             }],
             complete: false,
@@ -714,9 +894,14 @@ mod tests {
         let mut upcoming = batch("Câu đầu tiên.");
         upcoming.sentences.push(SpokenSentence {
             id: "next".into(),
+            pause_ms: None,
+            delivery: None,
             text: "Câu tiếp theo.".into(),
         });
         assert!(prepared.matches_preparation("run", &upcoming, &voice));
+        upcoming.sentences[0].pause_ms = Some(400);
+        assert!(!prepared.matches_preparation("run", &upcoming, &voice));
+        upcoming.sentences[0].pause_ms = None;
         assert!(!prepared.matches_preparation("later", &upcoming, &voice));
         assert!(!prepared.matches_preparation("run", &upcoming, &other));
         assert!(!prepared.matches_preparation("run", &batch("Nội dung đã đổi."), &voice));
@@ -724,6 +909,8 @@ mod tests {
         {
             let turbo = neural::Voice::from_id("vieneu:v3turbo:Mai Anh").unwrap();
             let nano = neural::Voice::from_id("vieneu:v3nano:Mai Anh").unwrap();
+            assert!(!prepared.matches_preparation("run", &upcoming, &turbo));
+            assert!(!prepared.matches_preparation("run", &upcoming, &nano));
             let mut prepared = prepared;
             prepared.voice = turbo.clone();
             assert!(prepared.matches_preparation("run", &upcoming, &turbo));

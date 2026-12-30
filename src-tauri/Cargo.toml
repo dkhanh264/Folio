@@ -1,6 +1,6 @@
 [package]
 name = "folio"
-version = "0.16.1"
+version = "0.17.2"
 description = "Offline EPUB reader"
 edition = "2024"
 rust-version = "1.95"
@@ -20,6 +20,8 @@ cc = "1"
 native-zerotts = ["dep:ort", "dep:rand_mt", "dep:sherpa-onnx", "dep:tokenizers"]
 
 [dependencies]
+vina-tts = { git = "https://github.com/musknguyen-dev/vina-tts", rev = "0415cab36942fdb7faedd32a6bb14bbcb40f3645", default-features = false }
+bytemuck = "=1.25.2"
 base64 = "=0.22.1"
 percent-encoding = "=2.3.2"
 regex = "=1.13.2"
@@ -51,7 +53,6 @@ ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "
 tauri-plugin-single-instance = "=2.5.5"
 
 [target.'cfg(target_os = "android")'.dependencies]
-bytemuck = "=1.25.2"
 jni = "=0.21.1"
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "api-24", "load-dynamic"] }
 rand_mt = { version = "=6.1.0", default-features = false }
@@ -59,7 +60,12 @@ tokenizers = { version = "=0.23.2", default-features = false, features = ["fancy
 tauri-plugin-fs = "=2.8.0"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "=0.62.2", features = ["Foundation_Collections", "Media_Core", "Media_Playback", "Storage_Streams", "Win32_System_SystemInformation", "Win32_System_WinRT"] }
+winreg = "=0.56.0"
+windows = { version = "=0.62.2", features = ["Foundation_Collections", "Media_Core", "Media_Playback", "Storage_Streams", "Win32_System_SystemInformation", "Win32_System_WinRT", "Win32_Storage_FileSystem", "Win32_System_WindowsProgramming", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+# SIMD inference is too slow in unoptimized development builds.
+[profile.dev.package.vina-engine]
+opt-level = 3
 
 [dev-dependencies]
 ts-rs = "=12.0.1"

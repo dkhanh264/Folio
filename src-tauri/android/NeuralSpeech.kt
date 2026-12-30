@@ -17,6 +17,7 @@ import java.util.concurrent.Executors
 internal class NeuralSpeech(private val packs: VoicePacks) {
     private external fun invalidate(): Long
     private external fun release()
+    private external fun warm(root: String, id: String)
     private external fun render(root: String, id: String, text: String, generation: Long): ShortArray?
 
     private var worker = Executors.newSingleThreadExecutor()
@@ -41,6 +42,7 @@ internal class NeuralSpeech(private val packs: VoicePacks) {
     }
 
     private fun pack(id: String) = when {
+        id.startsWith("vina:micro:") -> "micro"
         id.startsWith("zerotts:int8:") -> "zero"
         id.startsWith("vieneu:v3nano:") -> "v3nano"
         id.startsWith("vieneu:v3turbo:") -> "v3turbo"
@@ -54,7 +56,7 @@ internal class NeuralSpeech(private val packs: VoicePacks) {
         val token = generation
         val task = CompletableFuture.supplyAsync({
             check(token == generation)
-            val root = checkNotNull(packs.installed(pack(id))) { "Voice pack unavailable" }
+            val root = packs.forSpeech(pack(id))
             checkNotNull(render(root.absolutePath, id, text, token))
         }, worker)
         pending[key] = task
@@ -69,7 +71,25 @@ internal class NeuralSpeech(private val packs: VoicePacks) {
     }
 
     fun prepare(session: String, id: String, chunks: List<String>) {
-        if (chunks.isEmpty() || prepared == session) return
+        if (chunks.isEmpty()) {
+            if (prepared != null || worker.isShutdown) return
+            val token = generation
+            worker.execute {
+                if (generation == token) {
+                    try {
+                        val root = packs.forSpeech(pack(id))
+                        if (generation == token) warm(root.absolutePath, id)
+                    } catch (error: Exception) {
+                        // Normal playback can retry a failed warm-up.
+                        Log.w("FolioSpeech", "Voice preload unavailable", error)
+                    }
+                }
+            }
+            main.removeCallbacks(freeModel)
+            main.postDelayed(freeModel, 60000)
+            return
+        }
+        if (prepared == session) return
         reset()
         prepared = session
         chunks.forEach { submit(id, it) }
@@ -134,7 +154,7 @@ internal class NeuralSpeech(private val packs: VoicePacks) {
     }
 
     fun play(
-        id: String, chunks: List<String>, rate: Float,
+        id: String, chunks: List<String>, rate: Float, pauseMs: Int, delivery: String,
         started: () -> Unit, progress: (Float) -> Unit, done: (Boolean) -> Unit
     ) {
         val token = generation
@@ -152,6 +172,28 @@ internal class NeuralSpeech(private val packs: VoicePacks) {
                     return@post
                 }
                 try {
+                    // Keep the cached samples and highlighting clock independent of
+                    // paragraph context. Count silence already supplied by the voice.
+                    val pause = hz * pauseMs.coerceIn(0, 800) / 1000
+                    var quiet = 0
+                    while (quiet < minOf(pause, pcm.size) &&
+                        kotlin.math.abs(pcm[pcm.lastIndex - quiet].toInt()) < 66) quiet++
+                    val frames = pcm.size + pause - quiet
+                    val speed = (rate * when (delivery) {
+                        "soft" -> 0.96f
+                        "strong" -> 1.035f
+                        "reply" -> 0.974f
+                        else -> 1f
+                    }).coerceIn(0.5f, 3f)
+                    // Follow voiced time, not wall time, through mid-sentence
+                    // silences. Sample each 10 ms window at 4 kHz.
+                    val window = hz / 100
+                    val speech = IntArray((pcm.size + window - 1) / window + 1)
+                    for (i in 1..speech.lastIndex) {
+                        val active = ((i - 1) * window until minOf(i * window, pcm.size) step hz / 4000)
+                            .any { kotlin.math.abs(pcm[it].toInt()) >= 120 }
+                        speech[i] = speech[i - 1] + if (active) 1 else 0
+                    }
                     val output = AudioTrack.Builder()
                         .setAudioAttributes(AudioAttributes.Builder()
                             .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -160,25 +202,31 @@ internal class NeuralSpeech(private val packs: VoicePacks) {
                             .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                             .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
                         .setTransferMode(AudioTrack.MODE_STATIC)
-                        .setBufferSizeInBytes(pcm.size * 2)
+                        .setBufferSizeInBytes(frames * 2)
                         .build()
                     track = output
-                    check(output.write(pcm, 0, pcm.size) == pcm.size)
+                    if (delivery == "soft") output.setVolume(0.82f)
+                    val samples = if (frames == pcm.size) pcm else pcm.copyOf(frames)
+                    check(output.write(samples, 0, frames) == frames)
                     var first = true
                     val clock = object : Runnable {
                         override fun run() {
                             if (track !== output || paused) return
                             val head = output.playbackHeadPosition
-                            if (head >= pcm.size) {
+                            if (head >= frames) {
                                 playCurrent = null
                                 tick = null
                                 track = null
                                 output.release()
                                 done(true)
                             } else {
-                                progress(head.toFloat() / pcm.size)
-                                val remaining = (pcm.size - head) * 1000L / (hz * rate)
-                                main.postDelayed(this, remaining.toLong().coerceIn(8L, 45L))
+                                if (head < pcm.size) {
+                                    val fraction = if (speech.last() == 0) head.toFloat() / pcm.size
+                                        else speech[head / window].toFloat() / speech.last()
+                                    progress(fraction)
+                                }
+                                val remaining = (frames - head) * 1000L / (hz * speed)
+                                main.postDelayed(this, remaining.toLong().coerceIn(8L, 24L))
                             }
                         }
                     }
@@ -187,8 +235,8 @@ internal class NeuralSpeech(private val packs: VoicePacks) {
                     // pauses. A render completing while paused stays silent.
                     playCurrent = {
                         try {
-                            if (first && rate != 1f) {
-                                output.playbackParams = PlaybackParams().setSpeed(rate).setPitch(1f)
+                            if (first && speed != 1f) {
+                                output.playbackParams = PlaybackParams().setSpeed(speed).setPitch(1f)
                             }
                             output.play()
                             if (first) {

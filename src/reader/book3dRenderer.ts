@@ -1167,11 +1167,9 @@ async function ensureFontsReady(font: ReaderFont): Promise<void> {
 
 export async function extractEpubArtwork(
   book: EPUB,
-  coverDataUrl: string | null,
+  front: string,
   title: string,
 ): Promise<BookArtwork | null> {
-  const front = coverDataUrl ?? (await book.getCover?.().catch(() => null))
-  if (!front) return null
   let back: Blob | null = null
   const manifest = book.resources?.manifest ?? []
   const backRe =
@@ -1189,9 +1187,34 @@ export async function extractEpubArtwork(
   return { front, back, title }
 }
 
+const MAX_CACHED_BOOKS = 3
+const extractedSectionsCache = new Map<string, SectionBlocksInput[]>()
+const paginatedLayoutCache = new Map<
+  string,
+  { pages: BookPage[]; sectionStartPages: Map<number, number> }
+>()
+
+function lruGet<T>(cache: Map<string, T>, key: string): T | undefined {
+  const hit = cache.get(key)
+  if (hit === undefined) return undefined
+  cache.delete(key)
+  cache.set(key, hit)
+  return hit
+}
+
+function lruSet<T>(cache: Map<string, T>, key: string, value: T): void {
+  if (cache.has(key)) cache.delete(key)
+  else if (cache.size >= MAX_CACHED_BOOKS) {
+    const oldest = cache.keys().next().value
+    if (oldest !== undefined) cache.delete(oldest)
+  }
+  cache.set(key, value)
+}
+
 export async function paginateEpub(
   book: EPUB,
   options: {
+    bookId?: string | undefined
     title: string
     settings: ReaderSettings
     isDark: boolean
@@ -1201,6 +1224,7 @@ export async function paginateEpub(
   },
 ): Promise<PaginatedBook> {
   const {
+    bookId,
     title,
     settings,
     isDark,
@@ -1211,110 +1235,164 @@ export async function paginateEpub(
   await ensureFontsReady(settings.font)
   if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
 
+  const firstSectionId = book.sections[0]?.id ?? ''
+  const lastSectionId = book.sections[book.sections.length - 1]?.id ?? ''
+  const sectionsKey = bookId
+    ? `${bookId}:${book.sections.length}:${firstSectionId}:${lastSectionId}`
+    : null
+  const layoutKey = sectionsKey
+    ? `${sectionsKey}:${settings.font}:${settings.fontSize}:${settings.lineHeight}:${settings.margin}:${settings.justify}:${pageHeight}`
+    : null
+
   const fontFamily = fontFamilyFor(settings.font)
-  const measureCanvas = document.createElement('canvas')
-  measureCanvas.width = 16
-  measureCanvas.height = 16
-  const measureCtx = measureCanvas.getContext('2d')
-  if (!measureCtx) throw new Error('2D Canvas context unavailable')
+  let pages: BookPage[]
+  let sectionStartPages: Map<number, number>
+  const cachedLayout = layoutKey
+    ? lruGet(paginatedLayoutCache, layoutKey)
+    : undefined
 
-  let lastFontSpec = ''
-  const widthCaches = new Map<string, Map<string, number>>()
-  const measure = (text: string, run: InlineRun, fontSize: number): number => {
-    const spec = canvasFontSpec(run, fontSize, fontFamily)
-    let fontCache = widthCaches.get(spec)
-    if (fontCache) {
-      const cached = fontCache.get(text)
-      if (cached !== undefined) return cached
-    } else {
-      fontCache = new Map<string, number>()
-      widthCaches.set(spec, fontCache)
+  if (cachedLayout) {
+    pages = cachedLayout.pages
+    sectionStartPages = cachedLayout.sectionStartPages
+  } else {
+    const measureCanvas = document.createElement('canvas')
+    measureCanvas.width = 16
+    measureCanvas.height = 16
+    const measureCtx = measureCanvas.getContext('2d')
+    if (!measureCtx) throw new Error('2D Canvas context unavailable')
+
+    let lastFontSpec = ''
+    const widthCaches = new Map<string, Map<string, number>>()
+    const measure = (
+      text: string,
+      run: InlineRun,
+      fontSize: number,
+    ): number => {
+      const spec = canvasFontSpec(run, fontSize, fontFamily)
+      let fontCache = widthCaches.get(spec)
+      if (fontCache) {
+        const cached = fontCache.get(text)
+        if (cached !== undefined) return cached
+      } else {
+        fontCache = new Map<string, number>()
+        widthCaches.set(spec, fontCache)
+      }
+      if (spec !== lastFontSpec) {
+        measureCtx.font = spec
+        lastFontSpec = spec
+      }
+      const width = measureCtx.measureText(text).width
+      if (fontCache.size < 8192) fontCache.set(text, width)
+      return width
     }
-    if (spec !== lastFontSpec) {
-      measureCtx.font = spec
-      lastFontSpec = spec
+
+    const budgetMs = smoothYield ? 5 : 14
+    let extractedSections = sectionsKey
+      ? lruGet(extractedSectionsCache, sectionsKey)
+      : undefined
+
+    if (!extractedSections) {
+      const tocMap = buildTocMap(book.toc)
+      const linearIndices = book.sections
+        .map((section, index) => ({ section, index }))
+        .filter(({ section }) => section.linear !== 'no')
+      const targets = linearIndices.length
+        ? linearIndices
+        : book.sections.map((section, index) => ({ section, index }))
+
+      let sliceStart = performance.now()
+      extractedSections = []
+      let activeLabel = title
+      const batchSize = 6
+      for (let start = 0; start < targets.length; start += batchSize) {
+        if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+        const batch = targets.slice(start, start + batchSize)
+        const docs = await Promise.all(
+          batch.map((target) =>
+            target.section.createDocument
+              ? target.section.createDocument().catch(() => null)
+              : Promise.resolve(null),
+          ),
+        )
+        if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+        for (let j = 0; j < batch.length; j++) {
+          if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+          if (performance.now() - sliceStart >= budgetMs) {
+            await yieldFrame(smoothYield)
+            if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+            sliceStart = performance.now()
+          }
+          const target = batch[j]
+          if (!target) continue
+          const { section, index } = target
+          const tocLabel = tocMap.get(section.id)
+          if (tocLabel) activeLabel = tocLabel
+          const doc = docs[j]
+          if (!doc) continue
+          const resolver = (href: string) =>
+            section.resolveHref ? section.resolveHref(href) : href
+          const blocks = extractBlocksFromDocument(
+            doc,
+            resolver,
+            section.cfi ?? '',
+          )
+          if (!blocks.length) continue
+          extractedSections.push({
+            sectionIndex: index,
+            sectionCfi: section.cfi ?? '',
+            chapterLabel: activeLabel,
+            blocks,
+          })
+        }
+      }
+      if (sectionsKey) {
+        lruSet(extractedSectionsCache, sectionsKey, extractedSections)
+      }
     }
-    const width = measureCtx.measureText(text).width
-    if (fontCache.size < 8192) fontCache.set(text, width)
-    return width
-  }
 
-  const tocMap = buildTocMap(book.toc)
-  const linearIndices = book.sections
-    .map((section, index) => ({ section, index }))
-    .filter(({ section }) => section.linear !== 'no')
-  const targets = linearIndices.length
-    ? linearIndices
-    : book.sections.map((section, index) => ({ section, index }))
-
-  const budgetMs = smoothYield ? 5 : 14
-  let sliceStart = performance.now()
-  const extractedSections: SectionBlocksInput[] = []
-  let activeLabel = title
-  for (let i = 0; i < targets.length; i++) {
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
-    if (i > 0 && performance.now() - sliceStart >= budgetMs) {
-      await yieldFrame(smoothYield)
-      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
-      sliceStart = performance.now()
-    }
-    const target = targets[i]
-    if (!target) continue
-    const { section, index } = target
-    const tocLabel = tocMap.get(section.id)
-    if (tocLabel) activeLabel = tocLabel
-    if (!section.createDocument) continue
-    const doc = await section.createDocument().catch(() => null)
-    if (!doc) continue
-    const resolver = (href: string) =>
-      section.resolveHref ? section.resolveHref(href) : href
-    const blocks = extractBlocksFromDocument(doc, resolver, section.cfi ?? '')
-    if (!blocks.length) continue
-    extractedSections.push({
-      sectionIndex: index,
-      sectionCfi: section.cfi ?? '',
-      chapterLabel: activeLabel,
-      blocks,
+
+    const paginationState = createPaginationState({
+      settings,
+      measure,
+      pageHeight,
     })
-  }
-
-  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
-
-  const paginationState = createPaginationState({
-    settings,
-    measure,
-    pageHeight,
-  })
-  sliceStart = performance.now()
-  for (let s = 0; s < extractedSections.length; s++) {
-    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
-    const section = extractedSections[s]
-    if (!section) continue
-    const paginator = createSectionPaginator(paginationState, section)
-    if (!paginator) continue
-    let processed = 0
-    while (paginator.nextBlock()) {
-      processed++
-      if (processed % 24 === 0 && performance.now() - sliceStart >= budgetMs) {
+    let sliceStart = performance.now()
+    for (let s = 0; s < extractedSections.length; s++) {
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+      const section = extractedSections[s]
+      if (!section) continue
+      const paginator = createSectionPaginator(paginationState, section)
+      if (!paginator) continue
+      let processed = 0
+      while (paginator.nextBlock()) {
+        processed++
+        if (
+          processed % 24 === 0 &&
+          performance.now() - sliceStart >= budgetMs
+        ) {
+          await yieldFrame(smoothYield)
+          if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+          sliceStart = performance.now()
+        }
+      }
+      paginator.finalize()
+      if (
+        s + 1 < extractedSections.length &&
+        performance.now() - sliceStart >= budgetMs
+      ) {
         await yieldFrame(smoothYield)
         if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
         sliceStart = performance.now()
       }
     }
-    paginator.finalize()
-    if (
-      s + 1 < extractedSections.length &&
-      performance.now() - sliceStart >= budgetMs
-    ) {
-      await yieldFrame(smoothYield)
-      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
-      sliceStart = performance.now()
+    const finalized = finalizePagination(paginationState, title)
+    pages = finalized.pages
+    sectionStartPages = finalized.sectionStartPages
+    if (layoutKey) {
+      lruSet(paginatedLayoutCache, layoutKey, { pages, sectionStartPages })
     }
   }
-  const { pages, sectionStartPages } = finalizePagination(
-    paginationState,
-    title,
-  )
 
   const imageCache = new Map<string, Promise<HTMLImageElement | null>>()
   const objectUrls: string[] = []

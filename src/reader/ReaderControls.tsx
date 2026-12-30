@@ -52,6 +52,11 @@ const fonts: Readonly<Record<Exclude<ReaderFont, 'original'>, string>> = {
 }
 const flows: ReaderFlow[] = ['paginated', 'scrolled']
 
+export function rangeFill(value: number, min: number, max: number) {
+  const fraction = Math.max(0, Math.min(1, (value - min) / (max - min)))
+  return { '--filled': `${fraction * 100}%` } as CSSProperties
+}
+
 export function ReaderSettingsPanel({
   settings,
   change,
@@ -158,6 +163,7 @@ export function ReaderSettingsPanel({
             min="12"
             max="42"
             value={settings.fontSize}
+            style={rangeFill(settings.fontSize, 12, 42)}
             onChange={(event) =>
               change({ ...settings, fontSize: event.target.valueAsNumber })
             }
@@ -175,6 +181,7 @@ export function ReaderSettingsPanel({
             max="2.2"
             step="0.05"
             value={settings.lineHeight}
+            style={rangeFill(settings.lineHeight, 1.2, 2.2)}
             onChange={(event) =>
               change({ ...settings, lineHeight: event.target.valueAsNumber })
             }
@@ -191,6 +198,7 @@ export function ReaderSettingsPanel({
             min="10"
             max="64"
             value={settings.margin}
+            style={rangeFill(settings.margin, 10, 64)}
             onChange={(event) =>
               change({ ...settings, margin: event.target.valueAsNumber })
             }

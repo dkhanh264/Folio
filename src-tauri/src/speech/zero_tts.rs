@@ -1,5 +1,5 @@
 use super::{
-    neural::{Audio, WordTime},
+    neural::{Audio, Engine, WordTime},
     zero_text::normalized_sentence,
 };
 use serde::Deserialize;
@@ -25,6 +25,10 @@ pub struct Runtime {
 }
 
 impl Runtime {
+    pub fn micro(&self) -> PathBuf {
+        self.python.with_file_name("micro")
+    }
+
     #[cfg(windows)]
     pub fn find(resources: Option<&Path>) -> Option<Self> {
         let resources = resources?;
@@ -35,11 +39,11 @@ impl Runtime {
         if runtime.python.is_file() && runtime.worker.is_file() {
             return Some(runtime);
         }
-        #[cfg(debug_assertions)]
+        #[cfg(any(debug_assertions, test))]
         {
             let source = Path::new(env!("CARGO_MANIFEST_DIR"));
             let dev = Self {
-                python: source.join("neural-assets/windows/zero-tts/python.exe"),
+                python: source.join("neural-assets/windows/reader-speech/python.exe"),
                 worker: source.join("zero-tts/worker.py"),
             };
             if dev.python.is_file() && dev.worker.is_file() {
@@ -74,18 +78,6 @@ impl Runtime {
         #[cfg(windows)]
         command.creation_flags(0x0800_0000);
         command
-    }
-
-    pub(super) fn quantize(&self, model: &Path) -> Result<(), String> {
-        let output = self
-            .command("quantize", model)
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|error| error.to_string())?;
-        if !output.status.success() {
-            return Err(String::from_utf8_lossy(&output.stderr).into_owned());
-        }
-        Ok(())
     }
 
     pub(super) fn stage_voice(
@@ -133,6 +125,7 @@ enum Reply {
 }
 
 pub struct Synthesizer {
+    vina: Option<Box<vina_tts::Tts>>,
     child: Child,
     input: ChildStdin,
     replies: Receiver<Reply>,
@@ -141,14 +134,17 @@ pub struct Synthesizer {
 impl Synthesizer {
     pub fn open(
         store: &super::packs::VoicePacks,
-        vieneu: Option<crate::model::VieNeuModel>,
+        kind: Engine,
         released: &AtomicBool,
     ) -> Result<Self, String> {
         if released.load(Ordering::Relaxed) {
             return Err("Speech worker released".into());
         }
-        let model = vieneu.map_or_else(|| store.zero_tts(), |id| store.vieneu(id));
-        let action = vieneu.map_or("serve", |id| id.mode());
+        let (model, action) = match kind {
+            Engine::Zero => (store.zero_tts(), "serve"),
+            Engine::VieNeu(id) => (store.vieneu(id), id.mode()),
+            Engine::Vina => (store.runtime().micro(), "align"),
+        };
         let mut child = store
             .runtime()
             .command(action, &model)
@@ -162,13 +158,15 @@ impl Synthesizer {
         let mut output = BufReader::new(child.stdout.take().expect("piped ZeroTTS output"));
         let (send, replies) = mpsc::channel();
         let mut engine = Self {
+            vina: None,
             child,
             input,
             replies,
         };
-        match vieneu {
-            Some(id) => super::packs::verify_vieneu(id, &model)?,
-            None => super::packs::verify_zero_tts(&model)?,
+        match kind {
+            Engine::Vina => engine.vina = Some(super::vina::open(&model)?),
+            Engine::VieNeu(id) => super::packs::verify_vieneu(id, &model)?,
+            Engine::Zero => super::packs::verify_zero_tts(&model)?,
         }
         if released.load(Ordering::Relaxed) {
             return Err("Speech worker released".into());
@@ -208,8 +206,12 @@ impl Synthesizer {
                 }
             })
             .map_err(|error| error.to_string())?;
-        let deadline =
-            Instant::now() + Duration::from_secs(if vieneu.is_some() { 120 } else { 45 });
+        let deadline = Instant::now()
+            + Duration::from_secs(if matches!(kind, Engine::VieNeu(_)) {
+                120
+            } else {
+                45
+            });
         while !released.load(Ordering::Relaxed) && Instant::now() < deadline {
             match engine.replies.recv_timeout(Duration::from_millis(50)) {
                 Ok(Reply::Ready) => return Ok(engine),
@@ -246,7 +248,16 @@ impl Synthesizer {
         if cancelled.load(Ordering::Relaxed) || released.load(Ordering::Relaxed) {
             return Err("Speech request cancelled".into());
         }
-        self.send(serde_json::json!({ "type": "read", "voice": voice, "sentence": sentence, "source": text }))?;
+        if let Some(tts) = &self.vina {
+            let samples = super::vina::render(tts, voice, &sentence, &|| {
+                cancelled.load(Ordering::Relaxed) || released.load(Ordering::Relaxed)
+            })?;
+            let wav = vina_tts::audio::wav(&samples, 48000);
+            self.send(serde_json::json!({ "type": "align", "bytes": wav.len(), "sentence": sentence, "source": text }))?;
+            self.input.write_all(&wav).map_err(|e| e.to_string())?;
+        } else {
+            self.send(serde_json::json!({ "type": "read", "voice": voice, "sentence": sentence, "source": text }))?;
+        }
         let mut cancel_sent = false;
         let deadline = Instant::now() + Duration::from_secs(120);
         loop {

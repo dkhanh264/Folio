@@ -1,0 +1,18 @@
+{
+  "repo": "cuongyd196/ZeroTTS-int8",
+  "revision": "6859efd3f14ad759bb1048b9fb5f9c4fea70b113",
+  "files": {
+    "onnx/local_frame_decode.onnx": {
+      "bytes": 83087317,
+      "sha256": "0348d1b75d9e3383b27af5b4e9772dedc03a60bcc3f029c8df88505352710340"
+    },
+    "onnx/prefix_step.onnx": {
+      "bytes": 125373723,
+      "sha256": "b15b9abccf6226eef5b41d6effee2e4ca36155d63b883a149021da1bd6c8e48f"
+    },
+    "onnx/text_encoder.onnx": {
+      "bytes": 100154855,
+      "sha256": "6bb80d08a436f451f57d3500e0586ba4fd2d2651097dcde5e59ca900272ccf1f"
+    }
+  }
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { shelfLayout, spineInk } from './shelfLayout'
+import { coverCloth, shelfLayout, spineInk, spineStyle } from './shelfLayout'
 
 describe('shelf layout', () => {
   it.each([
@@ -33,6 +33,57 @@ describe('shelf layout', () => {
   it('keeps the spines together across the shelf', () => {
     expect(shelfLayout(350, 524, 20).perBay).toBe(7)
     expect(shelfLayout(1320, 700, 20).capacity).toBe(27)
+  })
+})
+
+describe('cover binding', () => {
+  it('uses the dominant jacket color even with a white margin and vivid logo', () => {
+    const blue = [23, 53, 109, 255]
+    const pixels = new Uint8ClampedArray([
+      ...blue,
+      ...blue,
+      ...blue,
+      ...blue,
+      255,
+      255,
+      255,
+      255,
+      255,
+      0,
+      0,
+      255,
+      0,
+      255,
+      0,
+      0,
+    ])
+    const art = { cloth: coverCloth(pixels), ink: spineInk(pixels) }
+    const binding = spineStyle('a', art)
+    expect(binding['--leather']).toBe('#17356d')
+    expect(binding['--foil']).toBe('#fffbee')
+    expect(spineStyle('b', art)['--leather']).toBe(binding['--leather'])
+  })
+
+  it('keeps pale monochrome covers light and updates the ink on replacement', () => {
+    const cloth = coverCloth(
+      new Uint8ClampedArray([
+        250, 250, 250, 255, 244, 244, 244, 255, 0, 0, 0, 255,
+      ]),
+    )
+    const pale = spineStyle('a', { cloth, ink: null })
+    const dark = spineStyle('a', { cloth: '#151530', ink: null })
+    expect(pale['--leather']).toBe('#f7f7f7')
+    expect(pale['--foil']).not.toBe(dark['--foil'])
+    expect(pale['--trim']).toBe(dark['--trim'])
+    expect(pale['--weight']).toBe(dark['--weight'])
+  })
+
+  it('falls back to the same cloth for transparent or missing artwork', () => {
+    const cloth = coverCloth(new Uint8ClampedArray([255, 0, 0, 0]))
+    expect(cloth).toBeNull()
+    expect(spineStyle('book', { cloth, ink: null })).toEqual(
+      spineStyle('book', null),
+    )
   })
 })
 

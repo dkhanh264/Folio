@@ -39,6 +39,7 @@ rustPlatform.buildRustPackage {
   cargoRoot = "src-tauri";
   buildAndTestSubdir = "src-tauri";
   cargoLock.lockFile = ../src-tauri/Cargo.lock;
+  cargoLock.outputHashes."vina-engine-0.2.0" = "sha256-L0gw20+H6UKvrA+0oiEqdPI8KXMWvdaZo3itVkJRst8=";
   buildFeatures = [ "tauri/custom-protocol" ];
   nativeBuildInputs = [ nodejs pnpm pkg-config wrapGAppsHook3 writableTmpDirAsHomeHook ];
   buildInputs = libraries;

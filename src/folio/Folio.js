@@ -1,6 +1,6 @@
 import {extractBookCover,isBookFile} from './BookCover.js';
 import {bindingMaterials,prepareBinding} from './Binding.js';
-export {extractBookCover,isBookFile};
+export {extractBookCover,isBookFile,prepareBinding};
 import {makeLeaf,makeCanvasLeaf} from './PageCurl.js';
 import {createFoley} from './Foley.js';
 import * as T from './vendor/three.module.min.js';
@@ -65,7 +65,7 @@ export async function mountBook(host, {count, renderPage, initial=0, single=fals
     };
   }
   const paperEase=bezier(.26,.04,.18,1);
-  const coverOpenEase=bezier(.18,.08,.16,1);
+  const coverOpenEase=bezier(.16,.14,.16,1);
   const coverCloseEase=bezier(.42,0,.24,1);
   const orbitEase=bezier(.22,1,.36,1);
   const angleForSide=s=>s==='back'?Math.PI:s==='spine'?Math.PI*.5:0;
@@ -120,7 +120,7 @@ export async function mountBook(host, {count, renderPage, initial=0, single=fals
     key.position.set(-.32,1,.28);scene.add(key);
     // A single small shadow map for the board moving over the right leaf.
     // Freeze it at rest so a regular page turn does not need a shadow pass.
-    if(pageAspect&&host.clientWidth>=768){
+    if(pageAspect){
       renderer.shadowMap.enabled=true;
       renderer.shadowMap.type=T.PCFShadowMap;
       key.castShadow=true;
@@ -154,9 +154,13 @@ export async function mountBook(host, {count, renderPage, initial=0, single=fals
     let art=null;
     if(source!=null){
       try{
-        const input=extract?await extractBookCover(source,{pdfBack,password:pdfPassword}):source;
-        if(dead||version!==coverVersion)return false;
-        art=await prepareBinding(input,fit);
+        if(source?._prepared){
+          art=source;
+        }else{
+          const input=extract?await extractBookCover(source,{pdfBack,password:pdfPassword}):source;
+          if(dead||version!==coverVersion)return false;
+          art=await prepareBinding(input,fit);
+        }
       }catch(error){
         if(dead||version!==coverVersion)return false;
         throw error;
@@ -237,11 +241,14 @@ export async function mountBook(host, {count, renderPage, initial=0, single=fals
     const width=full*aspect*(1-fit)+(size===1?.148:.326)*fit;
     // Match the shelf's straight-on board when closed. Let the camera
     // follow the hinge as the left stack comes to rest on the desk.
-    const desk=Boolean(pageAspect&&size===2);
-    const x=desk?.0785*c*(2-c):size===1?.082-.009*c-.008*fit:.073*c;
+    const desk=Boolean(pageAspect);
+    const openCenter=size===1?.074:0;
+    const x=desk?openCenter+(.0785-openCenter)*c*(2-c):size===1?.082-.009*c:.073*c;
     const theta=closure<.99?0:coverAngle;
     const orbitTilt=desk?.042*Math.sin(theta):0;
-    const tilt=desk?.114*fit+orbitTilt:.194-.034*c-(size===1?.192:.08)*fit;
+    // Face the closed board head-on, then settle square to a single page.
+    const deskTilt=size===1?.002*fit+.114*Math.sin(Math.PI*c):.114*fit;
+    const tilt=desk?deskTilt+orbitTilt:.194-.034*c;
     camera.left=-width/2;camera.right=width/2;camera.top=height/2;camera.bottom=-height/2;
     const co=Math.cos(theta),si=Math.sin(theta),center=theta?.0785:x;
     key.position.set(-.32*co-si,co-.32*si,.28);
@@ -389,20 +396,26 @@ export async function mountBook(host, {count, renderPage, initial=0, single=fals
     cancelAnimationFrame(coverFrame);
     side='front';closed=value;
     const from=closure,target=Number(value);
-    const ms=moving()?(value?740:700)*Math.abs(from-target):0;
+    const ms=moving()?(value?740:680)*Math.abs(from-target):0;
     const easeFn=value?coverCloseEase:coverOpenEase;
-    const advance=clock(ms);
     foley.cover(value,!ms);
+    if(!ms){
+      closure=target;foley.contact(value,true);draw();
+      if(!value)prefetch();
+      onChange(state());
+      return;
+    }
+    const advance=clock(ms);
     let landed=false;
     const tick=now=>{
       if(dead)return;
       const t=advance(now);
       closure=from+(target-from)*easeFn(t);
-      if(!landed&&t>=.90){landed=true;foley.contact(value,!ms);}
+      if(!landed&&t>=.90){landed=true;foley.contact(value,false);}
       draw();coverFrame=t<1?requestAnimationFrame(tick):0;
       if(t>=1&&!value)prefetch();
     };
-    tick(performance.now());onChange(state());
+    coverFrame=requestAnimationFrame(tick);onChange(state());
   }
   function setClosed(value){
     if(dead||pending||turn||drag||!mounted||value===closed&&!coverFrame&&!spinFrame)return;
@@ -469,15 +482,19 @@ export async function mountBook(host, {count, renderPage, initial=0, single=fals
       onChange(state());prefetch();
     }finally{if(token===epoch)pending=false;}
   }
+  let lastW=0,lastH=0,lastForce=force;
   function resize(){
     if(dead)return;
     const w=host.clientWidth,h=host.clientHeight;
     if((!w||!h)&&mounted)return;
+    if(mounted&&Math.abs(w-lastW)<1&&Math.abs(h-lastH)<1&&force===lastForce)return;
+    lastW=w;lastH=h;lastForce=force;
     size=force||(pageAspect?w<768:w/Math.max(1,h)<1.08)?1:2;
     const aspect=pageAspect?(size===1?pageAspect:1.4):renderer?(size===1?.666:1.34):size*.7115;
     const width=Math.max(1,Math.min(w,h*aspect)),height=width/aspect;
     view.style.width=width+'px';view.style.height=height+'px';
-    const dpr=Math.min(2,Math.max(1.25,devicePixelRatio||1),(renderer?1800:1560)/Math.max(width,height));
+    const maxDpr=(pageAspect&&w<768)?1.5:2;
+    const dpr=Math.min(maxDpr,Math.max(1.25,devicePixelRatio||1),(renderer?1800:1560)/Math.max(width,height));
     if(renderer){
       displayDpr=dpr;renderer.setPixelRatio(dpr);renderer.setSize(width,height,false);
       cameraFit();

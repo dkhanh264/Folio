@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $assets = Join-Path $repo 'src-tauri/neural-assets'
 if (!$CacheDirectory) { $CacheDirectory = Join-Path $assets 'downloads/zerotts' }
-$runtime = Join-Path $assets 'windows/zero-tts'
+$runtime = Join-Path $assets 'windows/reader-speech'
 $archive = Join-Path $CacheDirectory 'python-3.12.10-embed-amd64.zip'
 $expected = '4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3'
 New-Item -ItemType Directory -Force -Path $CacheDirectory, $runtime | Out-Null
@@ -63,5 +63,7 @@ if (Test-Path -LiteralPath $testData -PathType Container) {
     }
     Remove-Item -LiteralPath $resolved -Recurse -Force
 }
-& (Join-Path $runtime 'python.exe') -B -c 'import ctypes, pathlib, sys; ctypes.WinDLL(str(pathlib.Path(sys.executable).parent / "packages/onnxruntime/capi/onnxruntime.dll")); from zerotts import ZeroTTS; from vieneu.v3turbo import V3TurboVieNeuTTS; from vieneu.v3nano import V3NanoVieNeuTTS; from onnxruntime.quantization import quantize_dynamic; import sherpa_onnx; print("ZeroTTS and Vietnamese recognition runtime ready")'
+& (Join-Path $runtime 'python.exe') -B -c 'import ctypes, pathlib, sys; ctypes.WinDLL(str(pathlib.Path(sys.executable).parent / "packages/onnxruntime/capi/onnxruntime.dll")); from zerotts import ZeroTTS; from vieneu.v3turbo import V3TurboVieNeuTTS; from vieneu.v3nano import V3NanoVieNeuTTS; import sherpa_onnx; print("ZeroTTS and Vietnamese recognition runtime ready")'
 if ($LASTEXITCODE -ne 0) { throw 'ZeroTTS runtime import failed' }
+& (Join-Path $runtime 'python.exe') -B -X utf8 (Join-Path $PSScriptRoot 'prepare-default-voice.py')
+if ($LASTEXITCODE -ne 0) { throw 'Default voice preparation failed' }
