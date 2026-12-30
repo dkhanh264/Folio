@@ -10,7 +10,7 @@ const QUERIES: usize = 10;
 const CHANNELS: usize = 768;
 const MAX_HEADER: usize = 4 * 1024;
 
-#[cfg(any(target_os = "ios", test))]
+#[cfg(any(target_os = "ios", target_os = "android", test))]
 pub(in crate::speech) fn stage_voice(
     path: &std::path::Path,
     folder: &std::path::Path,

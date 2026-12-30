@@ -1,11 +1,13 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type MutableRefObject,
 } from 'react'
+import { rangeFill } from './ReaderControls'
 import { useTranslation } from 'react-i18next'
 import type { EPUB } from '../../vendor/foliate-js/epub.js'
 import {
@@ -17,12 +19,14 @@ import {
 } from '../components/Icons'
 import {
   mountBook,
+  prepareBinding,
   type CoverSide,
   type FolioReader,
   type FolioState,
 } from '../folio/Folio.js'
 import type { ReaderSettings } from '../ipc.generated'
 import { defaultSettings, isPhoneLandscape } from './appearance'
+import { useBookLift } from './bookMotion'
 import {
   extractEpubArtwork,
   PAGE_WIDTH,
@@ -119,6 +123,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 
 export function Book3DView({
   opening,
+  flightActive = false,
   id,
   title,
   book,
@@ -134,10 +139,11 @@ export function Book3DView({
   onError,
 }: {
   opening: boolean
+  flightActive?: boolean
   id: string
   title: string
   book: EPUB
-  coverUrl: string | null
+  coverUrl: string
   settings: ReaderSettings
   isDark: boolean
   initialPosition: Book3DTargetPosition
@@ -189,10 +195,11 @@ export function Book3DView({
 
   const hasMountedOnceRef = useRef(false)
   const openingRef = useRef(opening)
+  const waitFlightClear = useBookLift(flightActive)
   const pendingLift = useRef(false)
   // The shelf relinquishes the closed book only after the canvas is ready.
   // Toggling the overlay must never trigger another EPUB pagination.
-  useEffect(() => {
+  useLayoutEffect(() => {
     openingRef.current = opening
     if (!opening && !building && pendingLift.current) {
       pendingLift.current = false
@@ -289,31 +296,11 @@ export function Book3DView({
     onReadyChangeRef.current(false)
 
     const boot = async () => {
-      const waitFlightHeadStart = openingRef.current
-        ? new Promise<void>((resolve) => {
-            if (document.visibilityState === 'hidden') {
-              setTimeout(resolve, 0)
-              return
-            }
-            let done = false
-            let raf1 = 0
-            let raf2 = 0
-            const finish = () => {
-              if (done) return
-              done = true
-              clearTimeout(timer)
-              if (raf1) cancelAnimationFrame(raf1)
-              if (raf2) cancelAnimationFrame(raf2)
-              resolve()
-            }
-            const timer = setTimeout(finish, 40)
-            raf1 = requestAnimationFrame(() => {
-              raf2 = requestAnimationFrame(finish)
-            })
-          })
-        : Promise.resolve()
-      const [paginated, artwork] = await Promise.all([
+      await waitFlightClear(lifetime.signal)
+      if (cancelled || lifetime.signal.aborted) return
+      const [paginated, preparedCover] = await Promise.all([
         paginateEpub(book, {
+          bookId: id,
           title,
           settings: paginationSettings,
           pageHeight,
@@ -321,9 +308,11 @@ export function Book3DView({
           smoothYield: openingRef.current,
           signal: lifetime.signal,
         }),
-        extractEpubArtwork(book, coverUrl, title),
+        extractEpubArtwork(book, coverUrl, title).then(async (art) => {
+          if (!art || lifetime.signal.aborted) return null
+          return prepareBinding(art, 'contain').catch(() => art)
+        }),
       ])
-      await waitFlightHeadStart
       if (cancelled || lifetime.signal.aborted) {
         paginated.dispose()
         return
@@ -339,9 +328,7 @@ export function Book3DView({
       const fromShelf =
         openingRef.current &&
         !hasMountedOnceRef.current &&
-        host.clientWidth >= 768 &&
-        !isPhoneLandscape() &&
-        !!artwork &&
+        !!preparedCover &&
         animateRef.current
       const startClosed =
         fromShelf ||
@@ -364,7 +351,7 @@ export function Book3DView({
         volume: audioPrefs.volume,
         muted: audioPrefs.muted,
         motion: animateRef.current,
-        cover: artwork,
+        cover: preparedCover,
         coverFit: 'contain',
         onChange: (nextState) => {
           if (!cancelled) emitSnapshot(nextState, paginated)
@@ -415,6 +402,7 @@ export function Book3DView({
     pageHeight,
     paginationSettings,
     title,
+    waitFlightClear,
   ])
 
   const updateAudio = useCallback(
@@ -702,6 +690,7 @@ export function Book3DView({
                 <input
                   type="range"
                   className="book3d-volume"
+                  style={rangeFill(soundSilent ? 0 : audio.volume, 0, 1)}
                   min={0}
                   max={100}
                   step={1}

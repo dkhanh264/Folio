@@ -149,9 +149,14 @@ function* getBlocks(doc) {
 export const prepareSentenceBoundaries = (str, language) => {
     const flattened = str.replace(/[\r\n\u2028\u2029]/g, ' ')
         .replace(/[!?]+(?=["'”’»\)\]]+\s+\p{Ll})/gu, stop => '·'.repeat(stop.length))
-    return /^(?:vi(?:-|$)|vie$|und$)/i.test(language) ? flattened.replace(
+    if (!/^(?:vi(?:-|$)|vie$|und$)/i.test(language)) return flattened
+    return flattened.replace(
+        /(?<![\p{L}\p{N}])(?:n\.\s*x\.\s*b|nxb)\.(?=\s*\p{L})/giu,
+        abbreviation => abbreviation.replaceAll('.', '·')).replace(
+        /(?<![\p{L}\p{N}])n\.\s*x\.\s*b(?![\p{L}\p{N}])/giu,
+        abbreviation => abbreviation.replaceAll('.', '·')).replace(
         /(?<![\p{L}\p{N}])(?:pgs|gs|ths|ts|bs|tp|q|p)\.(?=\s*[\p{L}\p{N}])/giu,
-        abbreviation => abbreviation.slice(0, -1) + '·') : flattened
+        abbreviation => abbreviation.slice(0, -1) + '·')
 }
 
 export function* sentenceRanges(doc, textWalker, fallbackLanguage, filter) {

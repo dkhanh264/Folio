@@ -1,6 +1,6 @@
 # Folio trên iPhone
 
-Folio đặt deployment target iOS 16.0. Cấu hình bản iPhone đóng gói ZeroTTS INT8, tám giọng tiếng Việt và bộ căn thời gian Sherpa-ONNX trong app. Sau khi cài, Folio có thể đọc và tô từ ở chế độ máy bay. Mục **Nhập giọng** mở gói ZIP ZeroWeight Audio từ Tệp trên iPhone. Phần phát âm thanh và trải nghiệm đọc cần được xác nhận trên iPhone thật.
+Bản iOS 16 trở lên kèm 25 giọng Vina Micro (mặc định **Mai Anh · Vina Micro**), 69 mẫu nghe thử và bộ căn thời gian Sherpa-ONNX. Bạn có thể nghe thử và đọc bằng Vina Micro ở chế độ máy bay. Chạm **Tải xuống** cạnh tên để cài thêm giọng. Khi đã có dữ liệu chung, chạm **Thêm**. Sau khi tải một giọng ZeroTTS, mục **Nhập giọng** mở ZIP ZeroWeight Audio từ Tệp. VieNeu chạy trực tiếp trên thiết bị. Bộ phát và hiệu ứng cần được kiểm tra trên iPhone thật.
 
 ## Tạo IPA
 
@@ -12,6 +12,7 @@ rustup target add aarch64-apple-ios
 python3.12 -m venv src-tauri/neural-assets/ios-build-venv
 . src-tauri/neural-assets/ios-build-venv/bin/activate
 python -m pip install --only-binary=:all: --require-hashes -r scripts/zerotts-macos-arm64-requirements.txt
+python -m pip install sea-g2p==0.11.0
 python scripts/prepare-ios-voices.py
 export XCODE_XCCONFIG_FILE="$PWD/src-tauri/Folio.ios.xcconfig"
 pnpm tauri ios init --ci

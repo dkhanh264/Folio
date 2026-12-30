@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { prepareSentenceBoundaries } from '../../vendor/foliate-js/tts.js'
 import {
   cleanSpeechText,
   firstSentenceAt,
+  readSectionSentences,
   sentenceVisible,
   type ReaderSentence,
 } from './sentences'
@@ -20,6 +21,36 @@ const entries: ReaderSentence[] = [first, second].map((id) => ({
 }))
 
 describe('EPUB narration positions', () => {
+  it('releases a prefetched chapter when playback stops on older WebViews', async () => {
+    const stop = new AbortController()
+    const unload = vi.fn()
+    const frame = Object.assign(new EventTarget(), {
+      style: {},
+      sandbox: new Set<string>(),
+      setAttribute: vi.fn(),
+      remove: vi.fn(),
+    })
+    const view = {
+      book: { sections: [{ load: async () => 'chapter.xhtml', unload }] },
+    } as unknown as Parameters<typeof readSectionSentences>[0]
+    vi.stubGlobal('document', {
+      createElement: () => frame,
+      body: { append: () => stop.abort() },
+    })
+    vi.stubGlobal('AbortSignal', class {})
+    try {
+      await expect(
+        readSectionSentences(view, 0, 'vi', stop.signal),
+      ).rejects.toMatchObject({
+        name: 'AbortError',
+      })
+      expect(frame.remove).toHaveBeenCalledOnce()
+      expect(unload).toHaveBeenCalledOnce()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('starts with a sentence that already overlaps the opening edge of the page', () => {
     expect(firstSentenceAt(entries, point(20))).toBe(0)
   })
@@ -55,5 +86,17 @@ describe('EPUB narration positions', () => {
         text.slice(index, index + segment.length),
       ),
     ).toEqual([first, second, third])
+  })
+
+  it('keeps dotted publishers and their names in a single EPUB range', () => {
+    const first = 'N. X. B. Kim Đồng và NXB. Trẻ. '
+    const text = first + 'Tái bản năm 2026.'
+    const masked = prepareSentenceBoundaries(text, 'vi-VN')
+    expect(masked).toHaveLength(text.length)
+    const segmenter = new Intl.Segmenter('vi', { granularity: 'sentence' })
+    expect(Array.from(segmenter.segment(masked), (s) => s.index)).toEqual([
+      0,
+      first.length,
+    ])
   })
 })

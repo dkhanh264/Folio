@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ShelfSelection } from './BookCover'
 import { BookOpening } from './BookOpening'
 import type { OpeningTarget } from './reader/coverPosition'
@@ -6,7 +6,10 @@ import { useTranslation } from 'react-i18next'
 import { BookGrid } from './BookGrid'
 import { preloadModel } from './folio/Folio.js'
 import {
+  AlertIcon,
   BrandMarkIcon,
+  CheckIcon,
+  ImportBookIcon,
   CloseIcon,
   FolderIcon,
   LibraryIcon,
@@ -17,9 +20,12 @@ import {
   UploadIcon,
 } from './components/Icons'
 import { BookEditor, CollectionEditor, statuses } from './LibraryDialogs'
-import { errorKey, libraryApi, readerApi } from './ipc'
+import { errorKey, readerApi, speechApi } from './ipc'
+import { defaultNarrationOptions } from './reader/narration'
 import { useLibrary } from './libraryStore'
 import { useFileImports } from './useFileImports'
+import { deferPageLayout } from './reader/bookMotion'
+import { ImportDialog } from './ImportDialog'
 import { useAndroidBack } from './useAndroidBack'
 import { Reader } from './reader/Reader'
 import type { BookSort, Collection } from './ipc.generated'
@@ -43,8 +49,14 @@ function ImportStatus() {
     importProgress && importProgress.bytesTotal > 0
       ? Math.min(1, importProgress.bytesRead / importProgress.bytesTotal)
       : 0
+  const hasErrors =
+    importError != null || Boolean(importSummary?.failures.length)
   return (
-    <section className="import-status" aria-live="polite">
+    <section
+      className="import-status"
+      data-error={hasErrors}
+      aria-live="polite"
+    >
       {isImporting ? (
         <>
           <div className="status-line">
@@ -69,6 +81,11 @@ function ImportStatus() {
       ) : (
         <>
           <div className="status-line">
+            {hasErrors ? (
+              <AlertIcon className="status-icon" />
+            ) : (
+              <CheckIcon className="status-icon" />
+            )}
             <strong>
               {importError != null
                 ? t(errorKey(importError))
@@ -101,26 +118,32 @@ function ImportStatus() {
 
 export function LibraryApp() {
   const { t } = useTranslation()
-  const {
-    filter,
-    setFilter,
-    snapshot,
-    loadError,
-    refresh,
-    enqueueImport,
-    reportImportError,
-  } = useLibrary()
+  const { filter, setFilter, snapshot, loadError, refresh, enqueueImport } =
+    useLibrary()
   const [view, setView] = useState<'library' | 'collections'>('library')
   const [editor, setEditor] = useState<Editor | null>(null)
-  const [reader, setReader] = useState<
-    (ShelfSelection & { cover: Promise<string | null> }) | null
-  >(null)
+  const [reader, setReader] = useState<ShelfSelection | null>(null)
+  // The mounted EPUB supplies the live narration queue even on the shelf.
+  const [docked, setDocked] = useState(false)
+  const keepSession = useRef(false)
+  const [playbackError, setPlaybackError] = useState<string | null>(null)
   const [opening, setOpening] = useState(false)
+  const [flightLifted, setFlightLifted] = useState(false)
   const [closingReader, setClosingReader] = useState(false)
   const closeTimer = useRef<number | null>(null)
   const returnTimer = useRef<number | null>(null)
   const animateBooks = useRef(true)
-  const reading = Boolean(reader)
+  const reading = Boolean(reader) && !docked
+  const hasBooks = Boolean(snapshot?.total)
+  useEffect(() => {
+    if (!hasBooks || document.hidden) return
+    const options = defaultNarrationOptions()
+    if (!/^(vina:micro:|vieneu:|zerotts:)/.test(options.voiceId ?? '')) return
+    // Warm the selected model once per launch. Never submit book text from the shelf.
+    void speechApi
+      .prepare(crypto.randomUUID(), { sentences: [], complete: false }, options)
+      .catch(() => undefined)
+  }, [hasBooks])
   useEffect(() => {
     return () => {
       if (closeTimer.current !== null) window.clearTimeout(closeTimer.current)
@@ -136,7 +159,10 @@ export function LibraryApp() {
     void readerApi
       .settings()
       .then(({ animate }) => {
-        if (active) animateBooks.current = animate
+        if (active) {
+          animateBooks.current = animate
+          library.current?.setAttribute('data-animate', String(animate))
+        }
       })
       .catch(() => undefined)
     return () => {
@@ -147,6 +173,13 @@ export function LibraryApp() {
   const library = useRef<HTMLDivElement>(null)
   const search = useRef<HTMLInputElement>(null)
   useEffect(() => {
+    if (deferPageLayout()) {
+      try {
+        if (localStorage.getItem('folio/reader-view-mode') === 'text') return
+      } catch {
+        return
+      }
+    }
     const idle =
       typeof requestIdleCallback === 'function'
         ? requestIdleCallback(() => void preloadModel(), { timeout: 1500 })
@@ -160,13 +193,14 @@ export function LibraryApp() {
     }
   }, [])
   useEffect(() => {
-    if (reader || editor || view !== 'library') return
+    if (reading || editor || view !== 'library') return
     function focusSearch(event: KeyboardEvent) {
       if (
         event.key === '/' &&
         !event.ctrlKey &&
         !event.altKey &&
         !event.metaKey &&
+        !document.querySelector('dialog[open]') &&
         event.target !== search.current
       ) {
         event.preventDefault()
@@ -175,7 +209,17 @@ export function LibraryApp() {
     }
     window.addEventListener('keydown', focusSearch)
     return () => window.removeEventListener('keydown', focusSearch)
-  }, [reader, editor, view])
+  }, [reading, editor, view])
+
+  const releaseSession = useCallback(
+    (error: string | null) => {
+      setPlaybackError(error)
+      setDocked(false)
+      setReader(null)
+      void refresh()
+    },
+    [refresh],
+  )
 
   function read(selection: ShelfSelection) {
     if (closeTimer.current !== null) {
@@ -183,21 +227,16 @@ export function LibraryApp() {
       closeTimer.current = null
     }
     setClosingReader(false)
-    setOpening(canAnimateBooks())
+    const returning = docked && reader?.book.id === selection.book.id
+    const animate = !returning && canAnimateBooks()
+    setPlaybackError(null)
+    setDocked(false)
+    setOpening(animate)
+    setFlightLifted(!animate)
     setReady(false)
     library.current?.setAttribute('inert', '')
     selection.trigger.parentElement?.setAttribute('data-taken', '')
-    const cover = selection.source
-      ? Promise.resolve(selection.source)
-      : libraryApi.cover(selection.book.id).catch(() => null)
-    setReader({ ...selection, cover })
-    if (!selection.source)
-      void cover.then((source) => {
-        if (source)
-          setReader((current) =>
-            current?.cover === cover ? { ...current, source } : current,
-          )
-      })
+    setReader(selection)
   }
 
   function finishReturn() {
@@ -220,11 +259,15 @@ export function LibraryApp() {
     trigger?.focus({ preventScroll: true })
     setClosingReader(false)
     setOpening(false)
-    setReader(null)
+    setFlightLifted(false)
+    if (keepSession.current) setDocked(true)
+    else setReader(null)
     void refresh()
   }
 
-  function returnBook() {
+  function returnBook(animate: boolean, listening: boolean) {
+    keepSession.current = listening
+    animateBooks.current = animate
     if (!reader) return
     if (!canAnimateBooks()) {
       finishReturn()
@@ -235,7 +278,7 @@ export function LibraryApp() {
     closeTimer.current = window.setTimeout(finishReturn, 260)
   }
 
-  const [picking, setPicking] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
   const isDragging = useFileImports()
 
   useEffect(() => {
@@ -260,36 +303,22 @@ export function LibraryApp() {
     setView('library')
   }
 
-  useAndroidBack(
-    !reader &&
-      Boolean(
-        editor ||
-        view === 'collections' ||
-        filter.collectionId ||
-        filter.query ||
-        filter.status,
-      ),
-    () => {
-      if (view === 'collections') openLibrary(null)
-      else if (filter.query) setFilter({ query: '' })
-      else if (filter.status) setFilter({ status: null })
-      else if (filter.collectionId) setView('collections')
-    },
-  )
-
-  async function pick() {
-    setPicking(true)
-    try {
-      const paths = await libraryApi.pick(t('importEpubs'))
-      if (!paths.length) return
-      openLibrary(null)
-      enqueueImport(paths)
-    } catch (error) {
-      reportImportError(error)
-    } finally {
-      setPicking(false)
-    }
-  }
+  const libraryHandlesBack =
+    !reading &&
+    Boolean(
+      importOpen ||
+      editor ||
+      view === 'collections' ||
+      filter.collectionId ||
+      filter.query ||
+      filter.status,
+    )
+  useAndroidBack(libraryHandlesBack, () => {
+    if (view === 'collections') openLibrary(null)
+    else if (filter.query) setFilter({ query: '' })
+    else if (filter.status) setFilter({ status: null })
+    else if (filter.collectionId) setView('collections')
+  })
 
   const title =
     view === 'collections'
@@ -297,10 +326,17 @@ export function LibraryApp() {
       : (currentCollection?.name ?? t('library'))
   return (
     <>
-      <div className="app-shell" ref={library}>
+      <div
+        className="app-shell"
+        ref={library}
+        data-listening={docked}
+        data-covered={reading && !opening && !closingReader}
+      >
         <header className="masthead">
           <div className="brand-lockup">
-            <BrandMarkIcon size={30} />
+            <span className="brand-emblem">
+              <BrandMarkIcon size={27} />
+            </span>
             <span className="brand">Folio</span>
           </div>
           <nav className="library-nav" aria-label={t('library')}>
@@ -312,7 +348,9 @@ export function LibraryApp() {
               }
               onClick={() => openLibrary(null)}
             >
-              <LibraryIcon size={18} />
+              <span className="nav-indicator">
+                <LibraryIcon size={23} />
+              </span>
               {t('shelf')}
             </button>
             <button
@@ -323,13 +361,15 @@ export function LibraryApp() {
               }
               onClick={() => setView('collections')}
             >
-              <FolderIcon size={18} />
+              <span className="nav-indicator">
+                <FolderIcon size={23} />
+              </span>
               {t('collections')}
             </button>
           </nav>
           {view === 'library' && (
             <div className="search-field">
-              <SearchIcon size={17} className="search-icon" />
+              <SearchIcon size={22} className="search-icon" />
               <input
                 ref={search}
                 type="search"
@@ -354,10 +394,9 @@ export function LibraryApp() {
             <button
               type="button"
               className="button primary header-action"
-              disabled={picking}
-              onClick={() => void pick()}
+              onClick={() => setImportOpen(true)}
             >
-              <PlusIcon size={17} />
+              <ImportBookIcon size={23} />
               {t('importEpubs')}
             </button>
           )}
@@ -404,12 +443,13 @@ export function LibraryApp() {
                         })
                       }
                     >
+                      {filter.status === status && <CheckIcon size={17} />}
                       {t(status ?? 'all')}
                     </button>
                   ))}
                 </div>
                 <label className="sort-field">
-                  <SortIcon size={17} />
+                  <SortIcon size={21} />
                   <span>{t(filter.sort)}</span>
                   <select
                     aria-label={t('sort')}
@@ -432,6 +472,18 @@ export function LibraryApp() {
             )}
           </div>
           <ImportStatus />
+          {playbackError && (
+            <div className="load-error" role="alert">
+              <span>{t(playbackError)}</span>
+              <button
+                type="button"
+                className="button"
+                onClick={() => setPlaybackError(null)}
+              >
+                {t('close')}
+              </button>
+            </div>
+          )}
           {loadError != null && (
             <div className="load-error" role="alert">
               <span>{t(errorKey(loadError))}</span>
@@ -447,7 +499,10 @@ export function LibraryApp() {
           {view === 'collections' ? (
             <section className="collection-list">
               {collections.length === 0 && (
-                <p className="muted">{t('noCollections')}</p>
+                <div className="empty-collections">
+                  <FolderIcon size={50} />
+                  <p>{t('noCollections')}</p>
+                </div>
               )}
               {collections.map((collection) => (
                 <div className="collection-row" key={collection.id}>
@@ -457,7 +512,7 @@ export function LibraryApp() {
                     onClick={() => openLibrary(collection.id)}
                   >
                     <span className="collection-icon" aria-hidden="true">
-                      <FolderIcon size={18} />
+                      <FolderIcon size={25} />
                     </span>
                     <span className="collection-meta">
                       <strong>{collection.name}</strong>
@@ -486,6 +541,13 @@ export function LibraryApp() {
               details={(id) => setEditor({ kind: 'book', id })}
             >
               <section className="empty-library">
+                {filter.query || filter.status ? (
+                  <SearchIcon size={32} />
+                ) : currentCollection ? (
+                  <FolderIcon size={34} />
+                ) : (
+                  <BrandMarkIcon size={38} />
+                )}
                 <h2 className="empty-title">
                   {t(
                     filter.query || filter.status
@@ -506,10 +568,9 @@ export function LibraryApp() {
                   <button
                     type="button"
                     className="button primary"
-                    disabled={picking}
-                    onClick={() => void pick()}
+                    onClick={() => setImportOpen(true)}
                   >
-                    <PlusIcon size={15} />
+                    <ImportBookIcon size={19} />
                     {t('importEpubs')}
                   </button>
                 )}
@@ -531,11 +592,23 @@ export function LibraryApp() {
             </div>
           </div>
         )}
+        {importOpen && (
+          <ImportDialog
+            onClose={() => setImportOpen(false)}
+            onSelect={(paths) => {
+              openLibrary(null)
+              enqueueImport(paths)
+            }}
+          />
+        )}
         {book && (
           <BookEditor
             key={book.id}
             book={book}
             collections={collections}
+            onDeleted={() => {
+              if (docked && reader?.book.id === book.id) releaseSession(null)
+            }}
             onClose={() => setEditor(null)}
             onChange={() => void refresh()}
           />
@@ -556,6 +629,10 @@ export function LibraryApp() {
       {reader && (
         <div
           className="reading-session"
+          data-docked={docked}
+          ref={(node) => {
+            if (node) node.inert = docked
+          }}
           data-opening={opening}
           data-closing={closingReader}
           onAnimationEnd={(event) => {
@@ -566,9 +643,13 @@ export function LibraryApp() {
         >
           <Reader
             opening={opening}
-            cover={reader.cover}
+            flightActive={opening && !flightLifted}
             key={reader.book.id}
             selection={reader}
+            docked={docked}
+            libraryHandlesBack={libraryHandlesBack}
+            onRestore={() => read(reader)}
+            onPlaybackEnd={releaseSession}
             onBack={returnBook}
             onReady={setReady}
           />
@@ -576,6 +657,7 @@ export function LibraryApp() {
             <BookOpening
               selection={reader}
               ready={ready}
+              onLifted={() => setFlightLifted(true)}
               finish={() => setOpening(false)}
             />
           )}

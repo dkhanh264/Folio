@@ -1,0 +1,174 @@
+/* Folio Material 3 Expressive • tonal surfaces, matched foregrounds and motion. */
+:root,
+.reader-shell:is(
+  [data-reader-theme='light'],
+  [data-reader-theme='sepia'],
+  [data-reader-theme='gray']
+) {
+  color-scheme: light;
+  --md-surface: #f5fbf7;
+  --md-lowest: #ffffff;
+  --md-low: #edf5f0;
+  --md-container: #e5efea;
+  --md-high: #dde9e3;
+  --md-highest: #d6e3dd;
+  --md-on-surface: #131e1a;
+  --md-on-variant: #404c47;
+  --md-outline: #707e77;
+  --md-outline-variant: #bdcbc4;
+  --md-primary: #006b52;
+  --md-on-primary: #ffffff;
+  --md-primary-container: #98f5ce;
+  --md-on-primary-container: #003827;
+  --md-secondary-container: #cde9dc;
+  --md-on-secondary-container: #13362b;
+  --md-tertiary-container: #ffdf99;
+  --md-on-tertiary-container: #4c3500;
+  --md-error: #ba1a1a;
+  --md-error-container: #ffdad6;
+  --md-inverse-surface: #28332e;
+  --md-inverse-on-surface: #edf8f2;
+  --md-scrim: #00000052;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --md-surface: #0d1512;
+    --md-lowest: #07100d;
+    --md-low: #151f1b;
+    --md-container: #1c2722;
+    --md-high: #26322d;
+    --md-highest: #303d37;
+    --md-on-surface: #e0ebe4;
+    --md-on-variant: #bdcbc3;
+    --md-outline: #899890;
+    --md-outline-variant: #414e47;
+    --md-primary: #70dbb4;
+    --md-on-primary: #003829;
+    --md-primary-container: #00513e;
+    --md-on-primary-container: #9bf6cf;
+    --md-secondary-container: #344e43;
+    --md-on-secondary-container: #d2ecdf;
+    --md-tertiary-container: #594314;
+    --md-on-tertiary-container: #ffdf99;
+    --md-error: #ffb4ab;
+    --md-error-container: #711414;
+    --md-inverse-surface: #dce6de;
+    --md-inverse-on-surface: #28332e;
+    --md-scrim: #00000080;
+  }
+}
+.reader-shell:is([data-reader-theme='dark'], [data-reader-theme='black']) {
+  color-scheme: dark;
+  --md-surface: #0d1512;
+  --md-lowest: #07100d;
+  --md-low: #151f1b;
+  --md-container: #1c2722;
+  --md-high: #26322d;
+  --md-highest: #303d37;
+  --md-on-surface: #e0ebe4;
+  --md-on-variant: #bdcbc3;
+  --md-outline: #899890;
+  --md-outline-variant: #414e47;
+  --md-primary: #70dbb4;
+  --md-on-primary: #003829;
+  --md-primary-container: #00513e;
+  --md-on-primary-container: #9bf6cf;
+  --md-secondary-container: #344e43;
+  --md-on-secondary-container: #d2ecdf;
+  --md-tertiary-container: #594314;
+  --md-on-tertiary-container: #ffdf99;
+  --md-error: #ffb4ab;
+  --md-error-container: #711414;
+  --md-inverse-surface: #dce6de;
+  --md-inverse-on-surface: #28332e;
+  --md-scrim: #00000080;
+}
+
+.reader-shell[data-reader-theme='sepia'] {
+  --md-surface: #f6efe2;
+  --md-low: #f4ebd8;
+  --md-container: #eee4d0;
+  --md-high: #e9dfc9;
+  --md-highest: #e5dac3;
+  --md-on-surface: #2f261e;
+}
+.reader-shell[data-reader-theme='gray'] {
+  --md-surface: #e6e7e9;
+  --md-low: #f1f2f3;
+  --md-container: #e0e3e6;
+  --md-high: #dadddf;
+  --md-highest: #d1d5d7;
+  --md-on-surface: #1f2328;
+}
+.reader-shell[data-reader-theme='black'] {
+  --md-surface: #050506;
+  --md-low: #0b100f;
+  --md-container: #111614;
+  --md-high: #1c211f;
+  --md-highest: #252a28;
+}
+
+:root {
+  --md-bloom: url('./art/bloom.svg');
+  --md-font: 'Roboto Flex', 'Be Vietnam Pro', system-ui, sans-serif;
+  --md-display: 640 clamp(2rem, 3.2vw, 3.25rem)/1.13 var(--md-font);
+  --md-headline: 610 1.55rem/1.23 var(--md-font);
+  --md-title: 590 1.125rem/1.35 var(--md-font);
+  --md-label: 620 0.9rem/1.28 var(--md-font);
+  --md-body: 430 1rem/1.5 var(--md-font);
+  --radius-xs: 6px;
+  --radius-sm: 12px;
+  --radius-md: 16px;
+  --radius-lg: 28px;
+  --radius-xl: 36px;
+  --radius-full: 9999px;
+  --md-spring: cubic-bezier(0.24, 1.32, 0.42, 1);
+  --md-standard: cubic-bezier(0.2, 0, 0, 1);
+  --md-spatial: 360ms var(--md-spring);
+  --md-effects: 170ms var(--md-standard);
+}
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    --md-spring: linear(
+      0,
+      0.073 5%,
+      0.232 10%,
+      0.574 19%,
+      0.842 28%,
+      0.987 37%,
+      1.043 46%,
+      1.047 52%,
+      1.018 68%,
+      0.999 85%,
+      1
+    );
+  }
+}
+/* Resolve these aliases in the active theme, including nested reader surfaces. */
+:root,
+.reader-shell {
+  --paper: var(--md-surface);
+  --panel: var(--md-low);
+  --raised: var(--md-high);
+  --rail: var(--md-container);
+  --ink: var(--md-on-surface);
+  --muted: var(--md-on-variant);
+  --subtle: var(--md-on-variant);
+  --line: var(--md-outline-variant);
+  --line-strong: var(--md-outline);
+  --accent: var(--md-primary);
+  --accent-ink: var(--md-on-primary);
+  --accent-text: var(--md-on-primary-container);
+  --accent-soft: var(--md-primary-container);
+  --accent-hover: color-mix(in srgb, var(--accent-ink) 8%, var(--accent));
+  --surface-hover: color-mix(in srgb, var(--ink) 8%, var(--panel));
+  --danger: var(--md-error);
+  --danger-soft: var(--md-error-container);
+  --shadow-sm: 0 1px 3px #001a1426;
+  --shadow-md: 0 2px 6px #001a1429, 0 1px 2px #001a141a;
+  --shadow-lg: 0 6px 18px #001a1426, 0 2px 6px #001a141a;
+  accent-color: var(--accent);
+  color: var(--ink);
+}

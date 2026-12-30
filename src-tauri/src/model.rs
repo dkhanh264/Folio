@@ -334,10 +334,30 @@ pub enum VieNeuModel {
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
+pub struct VoiceDownload {
+    pub voice: SpeechVoice,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub bytes: u64,
+}
+
+#[derive(Debug, Default, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
 pub struct VoiceLibrary {
     pub voices: Vec<SpeechVoice>,
-    pub zero_tts_downloadable: bool,
-    pub vie_neu_downloadable: Vec<VieNeuModel>,
+    pub downloads: Vec<VoiceDownload>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[cfg_attr(target_os = "android", derive(Serialize))]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum Delivery {
+    Neutral,
+    Dialogue,
+    Reply,
+    Soft,
+    Strong,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -347,6 +367,10 @@ pub struct VoiceLibrary {
 pub struct SpokenSentence {
     pub id: String,
     pub text: String,
+    #[cfg_attr(test, ts(optional))]
+    pub pause_ms: Option<u16>,
+    #[cfg_attr(test, ts(optional))]
+    pub delivery: Option<Delivery>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -424,7 +448,9 @@ fn ipc_bindings_match_rust() {
         Annotation::decl(&config),
         SpeechVoice::decl(&config),
         VieNeuModel::decl(&config),
+        VoiceDownload::decl(&config),
         VoiceLibrary::decl(&config),
+        Delivery::decl(&config),
         SpokenSentence::decl(&config),
         SpeechBatch::decl(&config),
         SpeechOptions::decl(&config),

@@ -12,6 +12,9 @@ import numpy as np
 
 
 WORD = re.compile(r"[^\W_]+(?:[\u0300-\u036f]+[^\W_]*)*(?:[.,:/-]\d+)*%?", re.UNICODE)
+WRITTEN = re.compile(
+    r"\b(?:n\.\s*x\.\s*b|(?:pgs|gs)\.\s*ts|tp\.\s*hcm)\b|" + WORD.pattern, re.I
+)
 
 
 def key(text):
@@ -44,11 +47,17 @@ class Alignment:
 
     @property
     def missing_tail(self):
-        if len(self.expected) < 18 or not self.pairs:
+        if not self.pairs:
             return False
         last, heard = self.pairs[-1]
+        # A decoder can stop just one syllable early, even in a short reply.
+        # Don't retry a substitution or a full-length but unrecognized ending.
+        if (len(self.expected) >= 4 and last == len(self.expected) - 2
+                and heard == len(self.observed) - 1 and len(self.pairs) == last + 1
+                and self.duration - self.observed[heard][1] < .32):
+            return True
         return (
-            len(self.expected) - last - 1 >= 3
+            len(self.expected) >= 18 and len(self.expected) - last - 1 >= 3
             and heard >= len(self.observed) - 2
             and len(self.pairs) >= (last + 1) * 0.72
             and self.duration - self.observed[heard][1] < 0.95
@@ -116,8 +125,8 @@ class VietnameseAlignment:
         return Alignment(expected, observed, pairs, len(samples) / rate)
 
 
-def word_cues(source, alignment):
-    source_words = word_matches(source)
+def word_cues(source, alignment, spoken=""):
+    source_words = list(WRITTEN.finditer(source))
     offsets = [0]
     for character in source:
         offsets.append(offsets[-1] + (2 if ord(character) > 0xffff else 1))
@@ -131,14 +140,28 @@ def word_cues(source, alignment):
             for index in range(j, end_j):
                 mapping[index] = i + (index - j) * (end_i - i) // (end_j - j)
 
+    # Adjacent expansions (e.g. "NXB ĐHQG") have unequal syllable counts.
+    # Prefer exact protected groups over proportional edit-distance mapping.
+    units = spoken.split(" ")
+    if len(units) == len(source_words) and all(units):
+        counts = [len(word_matches(unit)) for unit in units]
+        if all(counts) and sum(counts) == len(alignment.expected):
+            mapping = {}
+            for index, count in enumerate(counts):
+                start = len(mapping)
+                mapping.update(dict.fromkeys(range(start, start + count), index))
+
     timed_pairs = []
+    if alignment.pairs:
+        first, heard = alignment.pairs[0]
+        if first == heard and first <= 2:
+            timed_pairs.extend((i, i) for i in range(first))
     for pair in alignment.pairs:
         if timed_pairs:
             last_expected, last_heard = timed_pairs[-1]
-            if pair == (last_expected + 2, last_heard + 2):
-                # A single differently recognized syllable is timed by the
-                # observed token between the two matching neighbors.
-                timed_pairs.append((last_expected + 1, last_heard + 1))
+            gap = pair[0] - last_expected
+            if gap == pair[1] - last_heard and 2 <= gap <= 3:
+                timed_pairs.extend((last_expected + i, last_heard + i) for i in range(1, gap))
         timed_pairs.append(pair)
     if timed_pairs:
         last_expected, last_heard = timed_pairs[-1]

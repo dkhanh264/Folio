@@ -379,6 +379,7 @@ class View {
         }
     }
     expand() {
+        if (!this.document?.documentElement) return
         const { documentElement } = this.document
         if (this.#column) {
             const side = this.#vertical ? 'height' : 'width'
@@ -439,7 +440,7 @@ class View {
             cancelAnimationFrame(this.#expandRaf)
             this.#expandRaf = 0
         }
-        if (this.document) this.#observer.unobserve(this.document.body)
+        this.#observer.disconnect()
     }
 }
 
@@ -788,7 +789,8 @@ export class Paginator extends HTMLElement {
         return { height, width, margin, gap, columnWidth }
     }
     render() {
-        if (!this.#view) return
+        // A resize frame may run while the iframe is loading or being removed.
+        if (!this.#view?.document?.body) return
         this.#view.render(this.#beforeRender({
             vertical: this.#vertical,
             rtl: this.#rtl,
@@ -875,18 +877,19 @@ export class Paginator extends HTMLElement {
         if (elapsed > 200) void this.#turnPage(direction)
     }
     #onTouchStart(e) {
+        this.#touchScrolled = false
         const touch = e.changedTouches[0]
         this.#touchState = {
             x: touch?.screenX, y: touch?.screenY,
             top: this.scrolled && this.start <= 1,
             bottom: this.scrolled && this.#view && this.#atEdge(1),
             t: e.timeStamp,
-            vx: 0, xy: 0,
+            vx: 0, vy: 0,
         }
     }
     #onTouchMove(e) {
         const state = this.#touchState
-        if (state.pinched) return
+        if (!state || state.pinched || this.#locked) return
         state.pinched = globalThis.visualViewport.scale > 1
         if (this.scrolled || state.pinched) return
         if (e.touches.length > 1) {
@@ -894,10 +897,12 @@ export class Paginator extends HTMLElement {
             return
         }
         e.preventDefault()
+        // A drag can take over a previous snap. A tap must let it finish.
+        if (!this.#touchScrolled) this.#cancelScrollAnim?.()
         const touch = e.changedTouches[0]
         const x = touch.screenX, y = touch.screenY
         const dx = state.x - x, dy = state.y - y
-        const dt = e.timeStamp - state.t
+        const dt = Math.max(1, e.timeStamp - state.t)
         state.x = x
         state.y = y
         state.t = e.timeStamp
@@ -923,9 +928,10 @@ export class Paginator extends HTMLElement {
         // XXX: Firefox seems to report scale as 1... sometimes...?
         // at this point I'm basically throwing `requestAnimationFrame` at
         // anything that doesn't work
+        const state = this.#touchState
         requestAnimationFrame(() => {
-            if (globalThis.visualViewport.scale === 1)
-                this.snap(this.#touchState.vx, this.#touchState.vy)
+            if (state === this.#touchState && globalThis.visualViewport.scale === 1)
+                this.snap(state.vx, state.vy)
         })
     }
     // allows one to process rects as if they were LTR and horizontal
@@ -1209,7 +1215,7 @@ export class Paginator extends HTMLElement {
             cancelAnimationFrame(this.#renderRaf)
             this.#renderRaf = 0
         }
-        this.#observer.unobserve(this)
+        this.#observer.disconnect()
         this.#view?.destroy()
         this.#view = null
         this.sections[this.#index]?.unload?.()

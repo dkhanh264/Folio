@@ -9,8 +9,8 @@ import java.net.URL
 import java.security.MessageDigest
 import javax.net.ssl.HttpsURLConnection
 
-// Paths and URLs come exclusively from the APK's pinned catalog. The webview
-// can request only a pack ID. A partially downloaded pack is never selectable.
+// Paths and URLs come from the APK's pinned catalog. Rust passes a validated
+// speaker ID. A partially downloaded voice is never selectable.
 internal class VoicePacks(private val context: Context) {
     private val base = File(context.noBackupFilesDir, "voices")
     private val catalog by lazy {
@@ -29,20 +29,96 @@ internal class VoicePacks(private val context: Context) {
     fun installed(pack: String): File? {
         val current = target(pack)
         if (current.isDirectory) return current
-        val previous = File(File(base, pack), legacy.getValue(pack))
+        val previous = File(File(base, pack), legacy[pack] ?: return null)
         return previous.takeIf { File(it, "revision.txt").isFile }
     }
 
-    fun available() = legacy.keys.filter { installed(it) != null }
-
+    // Only Micro ships in the APK. Extract once on the synthesis worker.
     @Synchronized
-    fun install(pack: String, progress: (Int) -> Unit) {
-        if (installed(pack) != null) return
+    fun forSpeech(pack: String): File {
+        installed(pack)?.let { return it }
+        check(pack == "micro") { "Voice pack is not installed" }
+        val dest = target(pack)
+        val root = File(dest.parentFile, dest.name + ".bundled")
+        for (entry in files(pack, "", false)) {
+            val path = entry.getString("path")
+            val output = File(root, path)
+            output.parentFile!!.mkdirs()
+            val copy = File(output.parentFile, output.name + ".copy")
+            val hash = MessageDigest.getInstance("SHA-256")
+            context.assets.open("speech/$pack/$path").use { source ->
+                java.security.DigestInputStream(source, hash).use { input ->
+                    copy.outputStream().use { input.copyTo(it, 128 * 1024) }
+                }
+            }
+            check(copy.length() == entry.getLong("bytes"))
+            val expected = entry.getString("sha256").chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+            check(MessageDigest.isEqual(hash.digest(), expected))
+            check(copy.renameTo(output))
+        }
+        check(root.renameTo(dest))
+        return dest
+    }
+
+    fun importedRoot() = File(forSpeech("zero"), "imported")
+
+    fun customVoices(): List<Map<String, String>> {
+        val root = installed("zero") ?: return emptyList()
+        return File(root, "imported").listFiles().orEmpty().mapNotNull { folder ->
+            if (!folder.name.matches(Regex("custom-[0-9a-f]{64}")) || !File(folder, "voice.npy").isFile) return@mapNotNull null
+            runCatching {
+                val meta = JSONObject(File(folder, "meta.json").readText())
+                mapOf("id" to "zerotts:int8:${folder.name}", "name" to meta.getString("name"),
+                    "language" to meta.getString("language"))
+            }.getOrNull()
+        }
+    }
+
+    private fun files(pack: String, key: String, ready: Boolean): List<JSONObject> {
+        val manifest = catalog.getJSONObject(pack).getJSONArray("files")
+        return (0 until manifest.length()).map { manifest.getJSONObject(it) }.filter {
+            val path = it.getString("path")
+            if (path.startsWith("voices/")) path == "voices/$key/voice.npz" else !ready
+        }
+    }
+
+    fun requiredBytes(id: String): Long {
+        val pack = if (id.startsWith("zerotts:")) "zero" else id.split(':')[1]
+        val key = id.substringAfterLast(':')
+        val root = installed(pack)
+        if (pack == "micro") return -1
+        if (root != null) {
+            if (pack == "zero" && File(root, "voices/$key/voice.npz").isFile) return -1
+            if (pack != "zero" && (!File(root, "selected").exists() || File(root, "selected/$key").isFile)) return -1
+        }
+        return files(pack, key, root != null).sumOf { it.getLong("bytes") }
+    }
+
+    private val downloadLock = Any()
+
+    fun install(pack: String, id: String, progress: (Int) -> Unit) = synchronized(downloadLock) {
+        val key = id.substringAfterLast(':')
+        require(key.isNotBlank() && key != "." && key != ".." && '/' !in key && '\\' !in key)
+        if (requiredBytes(id) < 0) return
+        val ready = installed(pack)
+        val files = files(pack, key, ready != null)
+        if (ready != null) {
+            if (pack == "zero") {
+                val entry = files.single()
+                val output = File(ready, entry.getString("path"))
+                output.parentFile!!.mkdirs()
+                val partial = File(output.parentFile, "voice.npz.part")
+                fetch(entry, partial) { progress((it * 99 / entry.getLong("bytes")).toInt()) }
+                check(partial.renameTo(output))
+            } else {
+                File(ready, "selected/$key").createNewFile()
+            }
+            progress(100)
+            return
+        }
         val destination = target(pack)
         val stage = File(destination.parentFile, destination.name + ".part")
         check(stage.mkdirs() || stage.isDirectory)
-        val manifest = catalog.getJSONObject(pack).getJSONArray("files")
-        val files = (0 until manifest.length()).map { manifest.getJSONObject(it) }
         val total = files.sumOf { it.getLong("bytes") }
         var completed = 0L
         var previous = -1
@@ -66,6 +142,11 @@ internal class VoicePacks(private val context: Context) {
         }
         asset("MOSS-Apache-2.0.txt")
         if (pack == "zero") {
+            // A failed earlier request for a different preset must not publish
+            // an incomplete file when the shared model becomes available.
+            File(stage, "voices").listFiles()?.filter { it.name != key }?.forEach {
+                File(it, "voice.npz").takeIf { f -> f.exists() }?.let { f -> check(f.delete()) }
+            }
             asset("LICENSE")
             asset("NOTICE")
         } else {
@@ -73,6 +154,8 @@ internal class VoicePacks(private val context: Context) {
             asset("sea-g2p-LICENSE")
             if (pack == "v3turbo") asset("gemm", "projection.onnx")
             VieNeuAssets.prepare(stage, pack)
+            File(stage, "selected").mkdirs()
+            File(stage, "selected/$key").createNewFile()
         }
         check(stage.renameTo(destination))
         progress(100)

@@ -16,6 +16,29 @@ const resources = {
       collections: 'Collections',
       allBooks: 'All books',
       importEpubs: 'Import EPUB',
+      importDevice: 'From this device',
+      importDeviceHint: 'Choose an EPUB saved on your device',
+      driveBrowser: 'Open Drive in your default browser',
+      driveWindows: 'Choose from Drive on this PC or open Drive on the web',
+      driveAndroid: 'Choose books in the Drive app',
+      driveNoSelection:
+        'No book selected. If Drive closed right away, open the Drive app and sign in, then try again.',
+      driveLaunch: 'Open Drive app',
+      driveSteps:
+        'In Drive, download each EPUB separately. Drive may bundle multiple files into a ZIP.',
+      driveScope:
+        'All new EPUBs in Downloads appear here. Check the file names before importing.',
+      driveWaiting: 'Waiting for EPUBs…',
+      driveManual: 'Choose files manually',
+      driveConfirm: 'Import ({{count}})',
+      driveMissing:
+        'Could not open Drive. Check the Drive app or choose a file from this device.',
+      driveFailed:
+        'Could not open Drive or access Downloads. You can choose a downloaded file from this device.',
+      driveChanged:
+        'A file changed or is no longer available. Select it again.',
+      driveTimeout:
+        'Stopped looking after 10 minutes. Choose a downloaded file from this device or reopen Drive.',
       dropEpubs: 'Drop EPUB files to import',
       search: 'Search title or author',
       sort: 'Sort books',
@@ -79,9 +102,9 @@ const resources = {
         speechFailed:
           'Folio could not play this voice. Try another voice or check your audio output.',
         zeroTtsUnavailable:
-          'Folio could not play ZeroTTS. Reopen the book and check the voice pack under Reading voice.',
+          'Folio could not play this voice. Check your selection under Reading voice.',
         voiceDownloadFailed:
-          'Folio could not download the voice pack. Check your internet connection and try again.',
+          'Folio could not download the voice. Check your internet connection and try again.',
         invalidVoicePack:
           'This ZIP does not contain a voice compatible with Folio’s ZeroTTS model. Choose the original ZIP exported by ZeroWeight Audio.',
         voiceImportFailed:
@@ -101,6 +124,28 @@ const resources = {
       collections: 'Bộ sưu tập',
       allBooks: 'Tất cả sách',
       importEpubs: 'Nhập EPUB',
+      importDevice: 'Từ thiết bị',
+      importDeviceHint: 'Chọn tệp EPUB có sẵn trên máy',
+      driveBrowser: 'Mở Drive trong trình duyệt mặc định',
+      driveWindows: 'Chọn từ ổ Drive trên máy hoặc mở Drive trên web',
+      driveAndroid: 'Chọn sách từ ứng dụng Drive',
+      driveNoSelection:
+        'Chưa chọn sách. Nếu Drive tự đóng, hãy mở ứng dụng Drive và đăng nhập rồi thử lại.',
+      driveLaunch: 'Mở ứng dụng Drive',
+      driveSteps:
+        'Trong Drive, chọn Tải xuống cho từng tệp EPUB. Nếu chọn nhiều tệp cùng lúc, Drive có thể gộp chúng thành tệp ZIP.',
+      driveScope:
+        'Danh sách gồm mọi EPUB mới trong thư mục Tải xuống. Hãy kiểm tra tên sách trước khi nhập.',
+      driveWaiting: 'Đang chờ tệp EPUB…',
+      driveManual: 'Chọn tệp thủ công',
+      driveConfirm: 'Nhập ({{count}})',
+      driveMissing:
+        'Không mở được Drive. Hãy kiểm tra ứng dụng Drive hoặc chọn sách từ thiết bị.',
+      driveFailed:
+        'Không mở được Drive hoặc thư mục Tải xuống. Bạn có thể chọn tệp đã tải từ thiết bị.',
+      driveChanged: 'Tệp đã thay đổi hoặc không còn ở đây. Hãy chọn lại tệp.',
+      driveTimeout:
+        'Đã ngừng tìm sau 10 phút. Chọn tệp đã tải từ thiết bị hoặc mở lại Drive.',
       dropEpubs: 'Thả tệp EPUB để nhập',
       search: 'Tìm theo tên sách hoặc tác giả',
       sort: 'Sắp xếp sách',
@@ -164,11 +209,11 @@ const resources = {
         speechFailed:
           'Folio không phát được giọng này. Hãy thử giọng khác hoặc kiểm tra thiết bị âm thanh.',
         zeroTtsUnavailable:
-          'Folio không phát được ZeroTTS. Hãy mở lại sách và kiểm tra gói trong mục Giọng đọc.',
+          'Folio không phát được giọng này. Hãy kiểm tra lựa chọn trong mục Giọng đọc.',
         voiceDownloadFailed:
-          'Folio không tải được gói giọng. Hãy kiểm tra kết nối Internet và thử lại.',
+          'Folio không tải được giọng đọc. Hãy kiểm tra kết nối Internet và thử lại.',
         invalidVoicePack:
-          'Gói ZIP này không chứa giọng tương thích với ZeroTTS trong Folio. Hãy chọn tệp ZIP gốc xuất từ ZeroWeight Audio.',
+          'Tệp ZIP không chứa giọng đọc tương thích với Folio. Hãy chọn tệp ZIP gốc của giọng đọc.',
         voiceImportFailed: 'Folio không lưu được giọng đã nhập. Hãy thử lại.',
       },
     },

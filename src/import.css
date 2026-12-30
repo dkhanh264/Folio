@@ -1,0 +1,102 @@
+.import-sources,
+.import-downloads,
+.import-files {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.import-source,
+.import-files label {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  padding: 1rem;
+  border-radius: var(--radius-md);
+  background: var(--md-lowest);
+  color: var(--ink);
+  text-align: start;
+  cursor: pointer;
+  transition: background-color var(--md-effects);
+}
+
+.import-source {
+  border: 0;
+  font: var(--md-body);
+  font-weight: 650;
+}
+
+.import-source span {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 3rem;
+  height: 3rem;
+  color: var(--md-on-secondary-container);
+  background: var(--md-secondary-container);
+  border-radius: 50%;
+}
+
+.import-source + .import-source span,
+.import-files label:has(:checked),
+.import-wait {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+
+.import-source div,
+.import-files bdi {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.import-source small,
+.import-files small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.84rem;
+  font-weight: 450;
+}
+
+.import-source:enabled:hover,
+.import-files label:hover {
+  background: var(--surface-hover);
+}
+
+.import-downloads p,
+.import-message {
+  margin: 0;
+  font-size: 0.92rem;
+  line-height: 1.5;
+}
+
+.import-wait {
+  display: flex;
+  gap: 0.7rem;
+  align-items: center;
+  padding: 1rem;
+  border-radius: var(--radius-md);
+  font: var(--md-label);
+}
+
+.import-files {
+  gap: 0.3rem;
+  overflow-y: auto;
+  max-height: 35vh;
+  font: var(--md-label);
+}
+
+.import-files input {
+  width: 1.2rem;
+  height: 1.2rem;
+  margin: 0;
+}
+
+.import-downloads .dialog-actions {
+  padding: 0;
+  flex-wrap: wrap;
+}
+
+.import-message {
+  margin-top: 1rem;
+  color: var(--danger);
+}

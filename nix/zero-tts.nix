@@ -6,6 +6,8 @@ let
   wheelLock = builtins.fromJSON (builtins.readFile ./zero-tts-wheels.json);
   wheels = map fetchurl (wheelLock.common ++ wheelLock.${architecture});
   source = ../src-tauri/zero-tts;
+  micro = builtins.fromJSON (builtins.readFile ../src-tauri/vina/micro.json);
+  speech = fetchurl { inherit (micro) url sha256; };
   asrName = "sherpa-onnx-zipformer-vi-int8-2025-04-20";
   asr = fetchurl {
     url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/${asrName}.tar.bz2";
@@ -14,7 +16,7 @@ let
 in
 stdenvNoCC.mkDerivation {
   pname = "folio-zero-tts-runtime";
-  version = "0.1.5";
+  version = "0.1.6";
   dontUnpack = true;
   nativeBuildInputs = [ python312 autoPatchelfHook makeWrapper ];
   buildInputs = [ alsa-lib stdenv.cc.cc.lib zlib ];
@@ -22,6 +24,8 @@ stdenvNoCC.mkDerivation {
   installPhase = ''
     runHook preInstall
     runtime="$out/share/folio/zero-tts"
+    install -Dm644 ${speech} "$runtime/micro/speech.vina"
+    install -m644 ${../src-tauri/vina}/{LICENSE,NOTICE} "$runtime/micro/"
     packages="$out/lib/folio-python"
     mkdir -p "$packages" "$runtime/vi-align"
     for wheel in ${lib.escapeShellArgs (map toString wheels)}; do
@@ -48,7 +52,10 @@ stdenvNoCC.mkDerivation {
   installCheckPhase = ''
     runHook preInstallCheck
     cd "$out/share/folio/zero-tts"
-    ./python3 -B -c 'from zerotts import ZeroTTS; from vieneu.v3turbo import V3TurboVieNeuTTS; from vieneu.v3nano import V3NanoVieNeuTTS; from onnxruntime.quantization import quantize_dynamic; from vi_alignment import VietnameseAlignment; VietnameseAlignment()'
+    test -s micro/speech.vina
+    test ! -e model
+    test ! -e v3nano
+    ./python3 -B -c 'from zerotts import ZeroTTS; from vieneu.v3turbo import V3TurboVieNeuTTS; from vieneu.v3nano import V3NanoVieNeuTTS; from vi_alignment import VietnameseAlignment; VietnameseAlignment()'
     runHook postInstallCheck
   '';
 }

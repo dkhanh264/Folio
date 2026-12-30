@@ -1,6 +1,8 @@
 #[cfg(target_os = "android")]
 mod android;
 mod annotations;
+#[cfg(desktop)]
+mod drive;
 mod epub;
 mod library;
 mod model;
@@ -65,33 +67,42 @@ async fn list_library(
 
 #[tauri::command]
 async fn pick_epubs(window: WebviewWindow, title: String) -> LibraryResult<Vec<String>> {
-    background(move || {
-        #[cfg(target_os = "android")]
-        let extensions = [
-            "application/epub+zip",
-            "application/octet-stream",
-            "application/zip",
-        ];
-        #[cfg(not(target_os = "android"))]
-        let extensions = ["epub"];
-        let picker = window
-            .dialog()
-            .file()
-            .set_title(title)
-            .add_filter("EPUB", &extensions)
-            .set_file_access_mode(FileAccessMode::Copy);
-        #[cfg(desktop)]
-        let picker = picker.set_parent(&window);
-        let files = picker.blocking_pick_files().unwrap_or_default();
-        #[cfg(target_os = "android")]
-        return android::remember(window.app_handle(), files);
-        #[cfg(not(target_os = "android"))]
-        files
-            .into_iter()
-            .map(|file| Ok(picked_path(file)?.to_string_lossy().into_owned()))
-            .collect()
-    })
-    .await
+    background(move || pick_epub_files(&window, title, None)).await
+}
+
+fn pick_epub_files(
+    window: &WebviewWindow,
+    title: String,
+    directory: Option<&Path>,
+) -> LibraryResult<Vec<String>> {
+    #[cfg(target_os = "android")]
+    let extensions = [
+        "application/epub+zip",
+        "application/octet-stream",
+        "application/zip",
+    ];
+    #[cfg(not(target_os = "android"))]
+    let extensions = ["epub"];
+    let picker = window
+        .dialog()
+        .file()
+        .set_title(title)
+        .add_filter("EPUB", &extensions)
+        .set_file_access_mode(FileAccessMode::Copy);
+    let picker = match directory {
+        Some(path) => picker.set_directory(path),
+        None => picker,
+    };
+    #[cfg(desktop)]
+    let picker = picker.set_parent(window);
+    let files = picker.blocking_pick_files().unwrap_or_default();
+    #[cfg(target_os = "android")]
+    return android::remember(window.app_handle(), files);
+    #[cfg(not(target_os = "android"))]
+    files
+        .into_iter()
+        .map(|file| Ok(picked_path(file)?.to_string_lossy().into_owned()))
+        .collect()
 }
 
 #[tauri::command]
@@ -311,6 +322,8 @@ fn receive_files(app: &AppHandle, paths: impl IntoIterator<Item = PathBuf>) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default().manage(OpenFiles::default());
+    #[cfg(desktop)]
+    let builder = builder.manage(drive::Downloads::default());
     #[cfg(target_os = "android")]
     let builder = builder
         .plugin(tauri_plugin_fs::init())
@@ -353,6 +366,14 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list_library,
             pick_epubs,
+            #[cfg(desktop)]
+            drive::start_drive,
+            #[cfg(desktop)]
+            drive::poll_drive,
+            #[cfg(desktop)]
+            drive::finish_drive,
+            #[cfg(target_os = "android")]
+            android::pick_drive_epubs,
             take_open_files,
             import_books,
             book_cover,
@@ -370,8 +391,7 @@ pub fn run() {
             save_annotation,
             delete_annotation,
             speech::speech_voices,
-            speech::speech_download_zero_tts,
-            speech::speech_download_vieneu,
+            speech::speech_download_voice,
             speech::speech_import_voice,
             speech::speech_prepare,
             speech::speech_start,

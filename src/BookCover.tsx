@@ -1,11 +1,12 @@
 import type { CSSProperties } from 'react'
-import { useTranslation } from 'react-i18next'
 import type { Book } from './ipc.generated'
 
 export interface ShelfSelection {
   book: Book
   source: string | null
+  front: string
   rect: DOMRect
+  coverWidth: number
   trigger: HTMLButtonElement
   binding: CSSProperties
   aspect: number
@@ -72,69 +73,10 @@ export function BookSpine({
   )
 }
 
-const covers = [
-  ['#163f43', '#9ab4a0'],
-  ['#853a2c', '#e6a276'],
-  ['#243655', '#8fa5c9'],
-  ['#634058', '#d7a4ab'],
-  ['#4b5838', '#c4bd79'],
-  ['#854d20', '#f2c678'],
-]
-
-function ClothCover({ book }: { book: Book }) {
-  const { t } = useTranslation()
-  let hash = 0
-  for (const char of book.id) hash = (hash * 31 + char.charCodeAt(0)) >>> 0
-  const [cloth, print] = covers[hash % covers.length]!
-  return (
-    <span className="cloth" style={{ backgroundColor: cloth }}>
-      <span className="cloth-title">{book.title}</span>
-      <svg viewBox="0 0 120 74" style={{ color: print }} fill="currentColor">
-        <circle cx="62" cy="30" r="21" fill="#f4d495" />
-        <path d="M0 40 17 28 28 34 46 24 68 39 88 27 103 34 120 20V74H0Z" />
-        <path fill={cloth} opacity=".6" d="M0 52Q21 34 54 44T120 33V74H0Z" />
-        <path fill={cloth} d="M0 52Q40 65 70 51T120 49V74H0Z" />
-        <path
-          d="M0 54Q50 71 95 50M0 50Q22 51 34 46M72 61Q97 50 120 54M27 39Q41 45 57 43"
-          stroke="#f9e7b6"
-          strokeWidth=".6"
-          fill="none"
-        />
-        <path
-          d="M20 14q5 0 7 3 2-4 7-5m-2 8q3-1 6 1 1-3 5-4"
-          fill="none"
-          stroke="#faedcb"
-        />
-      </svg>
-      <span className="cloth-author">{book.author || t('unknownAuthor')}</span>
-    </span>
-  )
-}
-
-export function BookCover({
-  book,
-  source,
-  eager = false,
-  onError,
-}: {
-  book: Book
-  source: string | null
-  eager?: boolean
-  onError?: () => void
-}) {
+export function BookCover({ source }: { source: string }) {
   return (
     <span className="book-cover" aria-hidden="true">
-      {source ? (
-        <img
-          src={source}
-          alt=""
-          draggable={false}
-          decoding={eager ? 'sync' : 'async'}
-          onError={onError}
-        />
-      ) : (
-        <ClothCover book={book} />
-      )}
+      <img src={source} alt="" draggable={false} decoding="sync" />
     </span>
   )
 }

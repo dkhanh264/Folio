@@ -1,10 +1,13 @@
-"""Generate Android's download catalog and pronunciation table, never model weights."""
+"""Bundle the default speaker and generate the mobile voice catalog."""
 
+import argparse
 import hashlib
 import json
 import shutil
+import runpy
 from importlib.metadata import distribution
 from pathlib import Path
+from zipfile import ZipFile
 
 import onnx
 from onnx import helper, TensorProto
@@ -12,14 +15,10 @@ from sea_g2p import G2P
 import unicodedata
 
 ROOT = Path(__file__).resolve().parents[1] / "src-tauri"
-OUTPUT = ROOT / "target/android-voice-support/speech"
+OUTPUT = ROOT / "target/android-vina-support/speech"
 
-# These three hashes also match the output of Folio's Windows INT8 conversion.
-INT8 = {
-    "onnx/local_frame_decode.onnx": (83087317, "0348d1b75d9e3383b27af5b4e9772dedc03a60bcc3f029c8df88505352710340"),
-    "onnx/prefix_step.onnx": (125373723, "b15b9abccf6226eef5b41d6effee2e4ca36155d63b883a149021da1bd6c8e48f"),
-    "onnx/text_encoder.onnx": (100154855, "6bb80d08a436f451f57d3500e0586ba4fd2d2651097dcde5e59ca900272ccf1f"),
-}
+DEFAULT = runpy.run_path(str(ROOT.parent / "scripts/prepare-default-voice.py"))
+INT8 = DEFAULT["INT8"]
 SDK = {
     "url": "https://files.pythonhosted.org/packages/14/c4/c70748f8bd576f0938ca7c409f1d0423de19102f4dea0d4dbf0ff564da41/vieneu-3.8.7-py3-none-any.whl",
     "bytes": 2655899,
@@ -39,10 +38,9 @@ def files(name):
             continue
         repo = manifest.get("repo", "zeroweight-ai/ZeroTTS")
         revision = manifest["revision"]
-        if remote in INT8:
-            repo = "cuongyd196/ZeroTTS-int8"
-            revision = "6859efd3f14ad759bb1048b9fb5f9c4fea70b113"
-            item["bytes"], item["sha256"] = INT8[remote]
+        if remote in INT8["files"]:
+            repo, revision = INT8["repo"], INT8["revision"]
+            item.update(INT8["files"][remote])
         item["url"] = f"https://huggingface.co/{repo}/resolve/{revision}/{remote}"
         item["path"] = remote.removeprefix("onnx_update/")
         yield item
@@ -85,8 +83,26 @@ def projection(destination):
     onnx.save(model, destination)
 
 
+def verify_apk(path):
+    with ZipFile(path) as apk:
+        if any(name.startswith(("assets/speech/default/", "assets/speech/v3nano/", "assets/speech/v3turbo/"))
+               for name in apk.namelist()):
+            raise ValueError("Unexpected optional model in APK")
+        entry = DEFAULT["MICRO"]
+        with apk.open("assets/speech/micro/" + entry["path"]) as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != entry["sha256"]:
+                raise ValueError("Invalid Vina Micro model in APK")
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--verify-apk", type=Path)
+    args = parser.parse_args()
+    if args.verify_apk:
+        verify_apk(args.verify_apk)
+        return
     OUTPUT.mkdir(parents=True, exist_ok=True)
+    DEFAULT["prepare_micro"](OUTPUT / "micro")
     (OUTPUT / "phones.json").write_bytes(lexicon())
     projection(OUTPUT / "gemm")
     for name in ("LICENSE", "NOTICE", "MOSS-Apache-2.0.txt"):
@@ -96,6 +112,7 @@ def main():
         if "licenses" in path.parts and path.name == "LICENSE":
             shutil.copyfile(dist.locate_file(path), OUTPUT / "sea-g2p-LICENSE")
     catalog = {
+        "micro": [DEFAULT["MICRO"]],
         "zero": list(files("zero")),
         "v3nano": [*files("nano"), SDK],
         "v3turbo": [*files("turbo"), *files("codec"), SDK],

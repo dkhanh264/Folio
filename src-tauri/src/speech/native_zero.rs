@@ -7,14 +7,13 @@ mod alignment;
 mod android;
 mod arrays;
 mod codec;
-#[cfg(target_os = "android")]
+mod mobile;
 mod nano;
 #[cfg(not(target_os = "android"))]
 pub(super) mod renderer;
-#[cfg(target_os = "android")]
 mod turbo;
 
-#[cfg(target_os = "ios")]
+#[cfg(any(target_os = "ios", target_os = "android"))]
 pub(super) use arrays::stage_voice;
 
 use ort::{
@@ -37,7 +36,6 @@ const BATCH: usize = 2;
 const CODEBOOKS: usize = 16;
 const CODES: usize = 1024;
 const MAX_TOKENS: usize = 512;
-const TAIL_FRAMES: usize = 2;
 const RATE: u32 = 48_000;
 
 #[derive(Deserialize)]
@@ -59,6 +57,20 @@ pub(super) struct Model {
     local: Session,
     codec: codec::Codec,
     null_voice: Vec<f32>,
+}
+
+fn environment() -> Result<Environment> {
+    static ENV: std::sync::LazyLock<std::result::Result<Environment, String>> =
+        std::sync::LazyLock::new(|| {
+            #[cfg(target_os = "android")]
+            ort::init_from("libonnxruntime.so").map_err(|e| e.to_string())?;
+            ort::init()
+                .with_name("Folio Native")
+                .with_telemetry(false)
+                .build()
+                .map_err(|e| e.to_string())
+        });
+    Ok(ENV.clone()?)
 }
 
 fn graph(environment: &Environment, path: &Path, threads: usize, arena: bool) -> Result<Session> {
@@ -107,13 +119,7 @@ impl Model {
             return Err("Invalid ZeroTTS tokenizer".into());
         }
         let onnx = root.join("onnx");
-        #[cfg(target_os = "android")]
-        let environment = android::environment()?;
-        #[cfg(not(target_os = "android"))]
-        let environment = ort::init()
-            .with_name("Folio ZeroTTS")
-            .with_telemetry(false)
-            .build()?;
+        let environment = environment()?;
         let threads = std::thread::available_parallelism().map_or(2, |count| count.get().min(4));
         let encoder = graph(
             &environment,
@@ -163,7 +169,12 @@ impl Model {
             arrays::embedding(&fs::read(imported.join(key).join("voice.npy"))?, true)
         } else {
             let voice = root.join("voices").join(key).join("voice.npz");
-            arrays::packed_embedding(fs::File::open(voice)?)
+            let path = if voice.exists() {
+                voice
+            } else {
+                imported.join("voices").join(key).join("voice.npz")
+            };
+            arrays::packed_embedding(fs::File::open(path)?)
         }
     }
 
@@ -186,24 +197,31 @@ impl Model {
         let mut rng = Mt::new(seed);
         let mut seen = vec![false; CODEBOOKS * CODES];
         let mut state = self.begin(&tokens, voice)?;
-        let mut tail = None;
         for frame in 0..frame_budget {
             check_cancel(cancelled)?;
-            let (ended, codes) =
-                self.next(&state.hidden, &seen, &mut rng, frame < 4 || tail.is_some())?;
+            let (ended, codes) = self.next(&state.hidden, &seen, &mut rng, frame < 4)?;
             for (codebook, &code) in codes.iter().enumerate() {
                 seen[codebook * CODES + code as usize] = true;
             }
             frames.extend(codes.iter().map(|&code| code as i32));
-            if ended && tail.is_none() {
-                tail = Some(TAIL_FRAMES);
-            }
-            if let Some(remaining) = &mut tail {
-                *remaining -= 1;
-                if *remaining == 0 {
-                    let samples = self.codec.decode(&frames, cancelled)?;
-                    return trim(samples, words);
+            // The stop frame already contains the release. A forced next
+            // frame can start a new sound after the sentence has ended.
+            if ended {
+                let samples = self.codec.decode(&frames, cancelled)?;
+                let pcm = trim(samples, words)?;
+                // As in the desktop worker, measure the syllable before the
+                // quiet padding. Only the initial take may request a retake.
+                if seed == 182
+                    && abrupt_release(&pcm)
+                    && let Ok(retry) = self.render_phrase(&text, voice, 43, cancelled)
+                    && retry.len() * 10 >= pcm.len() * 9
+                    && retry.len() * 4 <= pcm.len() * 5
+                    && !abrupt_release(&retry)
+                {
+                    return Ok(retry);
                 }
+                check_cancel(cancelled)?;
+                return Ok(pcm);
             }
             self.advance(&mut state, &codes, frame)?;
         }
@@ -349,6 +367,22 @@ fn random_unit(rng: &mut Mt) -> f32 {
     (((upper << 26) + lower) as f64 / (1_u64 << 53) as f64) as f32
 }
 
+fn abrupt_release(samples: &[f32]) -> bool {
+    let window = RATE as usize / 100;
+    let Some(last) = samples.iter().rposition(|v| v.abs() >= 0.002) else {
+        return false;
+    };
+    let end = last + 1;
+    if end < 12 * window {
+        return false;
+    }
+    let power = |s: &[f32]| s.iter().map(|v| v * v).sum::<f32>() / s.len() as f32;
+    let final_power = power(&samples[end - window..end]);
+    let release = power(&samples[end - 2 * window..end]);
+    let body = power(&samples[end - 12 * window..end - window]);
+    release > 0.03 * 0.03 && final_power > (0.012_f32 * 0.012).max(0.01 * body)
+}
+
 fn trim(samples: Vec<f32>, words: usize) -> Result<Vec<f32>> {
     if !samples.iter().all(|sample| sample.is_finite()) {
         return Err("ZeroTTS returned invalid PCM".into());
@@ -377,10 +411,10 @@ fn trim(samples: Vec<f32>, words: usize) -> Result<Vec<f32>> {
         if frame.iter().all(|sample| sample.abs() < 0.003) {
             quiet.get_or_insert(index);
         } else if let Some(start) = quiet.take()
-            && index - start >= 30
+            && index - start >= 55
         {
-            pcm.extend_from_slice(&samples[cursor..(start + 7) * window]);
-            cursor = (index - 7) * window;
+            pcm.extend_from_slice(&samples[cursor..(start + 20) * window]);
+            cursor = (index - 20) * window;
         }
     }
     pcm.extend_from_slice(&samples[cursor..]);
@@ -390,6 +424,16 @@ fn trim(samples: Vec<f32>, words: usize) -> Result<Vec<f32>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn padding_does_not_mask_a_gated_vowel() {
+        let mut samples = vec![0.15; RATE as usize / 3];
+        let end = samples.len();
+        samples.resize(end + RATE as usize / 8, 0.0);
+        assert!(abrupt_release(&samples));
+        samples[end - 600..end].fill(0.006);
+        assert!(!abrupt_release(&samples));
+    }
 
     #[test]
     fn sampling_matches_numpy_reference() {

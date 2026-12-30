@@ -30,6 +30,29 @@ fn unavailable(error: impl ToString) -> LibraryError {
     LibraryError::new(ErrorCode::FileUnavailable, error.to_string())
 }
 
+#[tauri::command]
+pub async fn pick_drive_epubs(app: AppHandle, open_app: bool) -> LibraryResult<Vec<String>> {
+    crate::background(move || {
+        let uris = app
+            .state::<Android>()
+            .0
+            .run_mobile_plugin::<Vec<String>>("pickDriveEpubs", json!({"openApp": open_app}))
+            .map_err(unavailable)?;
+        let files = uris
+            .into_iter()
+            .map(|uri| {
+                let url = tauri::Url::parse(&uri).map_err(unavailable)?;
+                if url.scheme() != "content" {
+                    return Err(unavailable("Expected a Drive document"));
+                }
+                Ok(FilePath::Url(url))
+            })
+            .collect::<LibraryResult<Vec<_>>>()?;
+        remember(&app, files)
+    })
+    .await
+}
+
 // Only the picker can grant a document. The webview receives single-use IDs,
 // never filesystem paths or arbitrary content provider access.
 pub fn remember(app: &AppHandle, files: Vec<FilePath>) -> LibraryResult<Vec<String>> {

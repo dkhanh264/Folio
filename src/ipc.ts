@@ -16,11 +16,24 @@ import type {
   SpeechEvent,
   SpeechOptions,
   SpeechVoice,
-  VieNeuModel,
   VoiceLibrary,
 } from './ipc.generated'
 
+export interface DriveDownload {
+  id: string
+  name: string
+  size: number
+}
+
 export const libraryApi = {
+  pickDrive: (openApp = false) =>
+    invoke<string[]>('pick_drive_epubs', { openApp }),
+  startDrive: () =>
+    invoke<{ files: string[] } | { session: string }>('start_drive'),
+  pollDrive: (session: string) =>
+    invoke<DriveDownload[]>('poll_drive', { session }),
+  finishDrive: (session: string, ids: string[]) =>
+    invoke<string[]>('finish_drive', { session, ids }),
   list: (filter: LibraryFilter) =>
     invoke<LibrarySnapshot>('list_library', { filter }),
   pick: (title: string) => invoke<string[]>('pick_epubs', { title }),
@@ -58,18 +71,14 @@ export const annotationApi = {
     invoke<void>('delete_annotation', { id, annotationId }),
 }
 
-export type VoicePack = 'zeroTts' | VieNeuModel
-
 export const speechApi = {
   voices: () => invoke<VoiceLibrary>('speech_voices'),
-  downloadVoice: (pack: VoicePack, report?: (percent: number) => void) => {
+  downloadVoice: (voiceId: string, report?: (percent: number) => void) => {
     const onProgress = new Channel<number>(report)
-    return pack === 'zeroTts'
-      ? invoke<VoiceLibrary>('speech_download_zero_tts', { onProgress })
-      : invoke<VoiceLibrary>('speech_download_vieneu', {
-          model: pack,
-          onProgress,
-        })
+    return invoke<VoiceLibrary>('speech_download_voice', {
+      voiceId,
+      onProgress,
+    })
   },
   importVoice: (title: string) =>
     invoke<SpeechVoice | null>('speech_import_voice', { title }),
@@ -80,9 +89,11 @@ export const speechApi = {
     batch: SpeechBatch,
     options: SpeechOptions,
     onEvent: (event: SpeechEvent) => void,
+    title: string | null,
   ) =>
     invoke<void>('speech_start', {
       session,
+      title,
       batch,
       options,
       events: new Channel<SpeechEvent>(onEvent),

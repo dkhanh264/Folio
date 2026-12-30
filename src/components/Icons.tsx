@@ -5,339 +5,292 @@ export interface IconProps {
   className?: string | undefined
 }
 
-function Svg({
-  size = 18,
-  className,
-  children,
-}: IconProps & { children: ReactNode }) {
+// Shared optical grid. Keep small controls legible without changing their hit area.
+function icon(content: ReactNode) {
+  return function Icon({ size = 18, className }: IconProps) {
+    return (
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        width={size}
+        height={size}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={size < 17 ? 1.95 : 1.75}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+        focusable="false"
+        className={className ? 'folio-icon ' + className : 'folio-icon'}
+      >
+        {content}
+      </svg>
+    )
+  }
+}
+
+function Tint({ d }: { d: string }) {
   return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.65}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      className={className}
-    >
-      {children}
-    </svg>
+    <path className="folio-tint" d={d} fill="currentColor" fillOpacity=".14" />
   )
 }
 
-export function BrandMarkIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path
-        fill="currentColor"
-        stroke="none"
-        d="M4 2q4 0 7.2 3.4v13Q8 15.5 4 15.5ZM20 2q-4 0-7.2 3.4v13Q16 15.5 20 15.5Z"
-      />
-      <path d="M1.5 6v12q6-.6 10.5 3 4.5-3.6 10.5-3V6" />
-    </Svg>
-  )
+function Solid({ d }: { d: string }) {
+  return <path d={d} fill="currentColor" stroke="none" />
 }
 
-export function SortIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="M3 5h12M3 10h9M3 15h5m10-6v11m-4-4 4 4 4-4" />
-    </Svg>
-  )
-}
+// Library
+export const BrandMarkIcon = icon(
+  <>
+    <Solid d="M11.2 18.9C9 17.15 6.54 16.1 3.65 15.76Q2.6 15.64 2.6 14.5V6.36Q2.6 5.25 3.72 5.42C7.98 6.04 11.2 8.45 11.2 11.03ZM12.8 18.9C15 17.15 17.46 16.1 20.35 15.76Q21.4 15.64 21.4 14.5V6.36Q21.4 5.25 20.28 5.42C16.02 6.04 12.8 8.45 12.8 11.03Z" />
+    <Solid d="M12 7.86C9.4 5.65 9.7 3.14 12 1.25C14.3 3.14 14.6 5.65 12 7.86Z" />
+    <path
+      strokeWidth="1.55"
+      d="M2 18.2Q7.13 18.56 11.12 21.45Q12 22.1 12.88 21.45Q16.87 18.56 22 18.2"
+    />
+  </>,
+)
 
-export function LibraryIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="m16 6 4 14" />
-      <path d="M12 6v14" />
-      <path d="M8 8v12" />
-      <path d="M4 4v16" />
-    </Svg>
-  )
-}
+export const LibraryIcon = icon(
+  <>
+    <Tint d="M3 5Q3 4 4 4H6Q7 4 7 5V19H3ZM10 8V19H13.5V8Q13.5 7 12.5 7H11Q10 7 10 8Z" />
+    <path d="M2 20H22M3 8H7M16.5 6L20.75 18" />
+  </>,
+)
 
-export function FolderIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
-    </Svg>
-  )
-}
+export const FolderIcon = icon(
+  <>
+    <Tint d="M2.5 7Q2.5 4.5 5 4.5H8.2Q9.3 4.5 10.1 5.4L11.6 7H19Q21.5 7 21.5 9.5V17Q21.5 19.5 19 19.5H5Q2.5 19.5 2.5 17Z" />
+    <path d="M2.5 10.4H21.5" />
+  </>,
+)
 
-export function PlusIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="M5 12h14" />
-      <path d="M12 5v14" />
-    </Svg>
-  )
-}
+export const ImportBookIcon = icon(
+  <>
+    <Tint d="M18 7V4.8Q18 3 16.2 3H7A3 3 0 0 0 4 6V18A3 3 0 0 1 7 15H11" />
+    <path d="M4 18A3 3 0 0 0 7 21H12M8 3V10M17.5 11V18M14 14.5H21" />
+  </>,
+)
 
-export function SearchIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <circle cx="11" cy="11" r="7" />
-      <path d="m20 20-3.5-3.5" />
-    </Svg>
-  )
-}
+export const PlusIcon = icon(<path d="M4.5 12H19.5M12 4.5V19.5" />)
+export const SearchIcon = icon(
+  <>
+    <circle
+      cx="10.4"
+      cy="10.4"
+      r="7.25"
+      fill="currentColor"
+      fillOpacity=".08"
+    />
+    <path d="M15.65 15.65L21 21" strokeWidth="2.2" />
+  </>,
+)
+export const SortIcon = icon(
+  <>
+    <path d="M3.25 5.5H15M3.25 10.5H11M3.25 15.5H7M17 9V20M13 16L17 20L21 16" />
+  </>,
+)
+export const MoreHorizontalIcon = icon(
+  <g stroke="none" fill="currentColor">
+    <circle cx="4.8" cy="12" r="1.82" />
+    <circle cx="12" cy="12" r="1.82" />
+    <circle cx="19.2" cy="12" r="1.82" />
+  </g>,
+)
+export const ImageIcon = icon(
+  <>
+    <rect x="3" y="3" width="18" height="18" rx="4" />
+    <circle cx="8.4" cy="8.4" r="1.75" stroke="none" fill="currentColor" />
+    <Tint d="M3.8 19L8 14.8Q9 13.8 10 14.8L11 15.8L15.3 11.5Q16.5 10.3 17.7 11.5L21 14.8V17Q21 21 17 21H7Q4.7 21 3.8 19Z" />
+  </>,
+)
+export const TrashIcon = icon(
+  <>
+    <Tint d="M5.25 6.75H18.75L17.85 18.45Q17.65 21 15 21H9Q6.35 21 6.15 18.45Z" />
+    <path d="M3 6.75H21M8.5 6.5V5Q8.5 3 10.5 3H13.5Q15.5 3 15.5 5V6.5M10 11L10.2 16.5M14 11L13.8 16.5" />
+  </>,
+)
+export const CheckIcon = icon(
+  <path strokeWidth="2.25" d="M4.5 12.2L9.65 17.25L19.7 6.8" />,
+)
+export const AlertIcon = icon(
+  <path strokeWidth="2.6" d="M12 5.2V13M12 18.3V18.4" />,
+)
 
-export function MoreHorizontalIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <circle cx="5" cy="12" r="1" fill="currentColor" />
-      <circle cx="12" cy="12" r="1" fill="currentColor" />
-      <circle cx="19" cy="12" r="1" fill="currentColor" />
-    </Svg>
-  )
-}
-
-export function CloseIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="M18 6 6 18" />
-      <path d="m6 6 12 12" />
-    </Svg>
-  )
-}
-
-export function ChevronLeftIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="m15 18-6-6 6-6" />
-    </Svg>
-  )
-}
-
-export function ChevronRightIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="m9 18 6-6-6-6" />
-    </Svg>
-  )
-}
-
-export function UploadIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-      <path d="m17 8-5-5-5 5" />
-      <path d="M12 3v12" />
-    </Svg>
-  )
-}
-
-export function TrashIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="M3 6h18" />
-      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
-      <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-      <path d="M10 11v6" />
-      <path d="M14 11v6" />
-    </Svg>
-  )
-}
-
-export function ImageIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
-      <circle cx="9" cy="9" r="2" />
-      <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
-    </Svg>
-  )
-}
-
-export function ListIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="M8 6h13" />
-      <path d="M8 12h13" />
-      <path d="M8 18h13" />
-      <path d="M3 6h.01" />
-      <path d="M3 12h.01" />
-      <path d="M3 18h.01" />
-    </Svg>
-  )
-}
-
-export function AnnotationsIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="m9 11-6 6v3h9l3-3" />
-      <path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4" />
-    </Svg>
-  )
-}
-
-export function TypeIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="M4 7V4h16v3" />
-      <path d="M9 20h6" />
-      <path d="M12 4v16" />
-    </Svg>
-  )
-}
-
-export function HeadphonesIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3" />
-    </Svg>
-  )
-}
-
-export function SlidersIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <line x1="21" x2="14" y1="4" y2="4" />
-      <line x1="10" x2="3" y1="4" y2="4" />
-      <line x1="21" x2="12" y1="12" y2="12" />
-      <line x1="8" x2="3" y1="12" y2="12" />
-      <line x1="21" x2="16" y1="20" y2="20" />
-      <line x1="12" x2="3" y1="20" y2="20" />
-      <line x1="14" x2="14" y1="2" y2="6" />
-      <line x1="8" x2="8" y1="10" y2="14" />
-      <line x1="16" x2="16" y1="18" y2="22" />
-    </Svg>
-  )
-}
-
+// Reading
+export const Book3dIcon = icon(
+  <>
+    <Tint d="M12 7Q8.7 4.35 3.3 4.1Q2.5 4.06 2.5 5V16.4Q8 16.4 12 19.35Z" />
+    <path d="M12 7Q15.3 4.35 20.7 4.1Q21.5 4.06 21.5 5V16.4Q16 16.4 12 19.35M2.5 19.5Q7.45 19.5 11 21.5Q12 22 13 21.5Q16.55 19.5 21.5 19.5" />
+  </>,
+)
+export const BookClosedIcon = icon(
+  <>
+    <Tint d="M4.25 18.5V6A3 3 0 0 1 7.25 3H18.3Q19.75 3 19.75 4.5V15.5H7.25A3 3 0 0 0 4.25 18.5Z" />
+    <path d="M4.25 18.5Q4.25 21 7.25 21H19.75M18.5 16V20.5M8 3.5V11.5" />
+  </>,
+)
+export const SpreadIcon = icon(
+  <>
+    <rect x="2.5" y="4.25" width="19" height="15.5" rx="2.8" />
+    <path d="M12 4.5V19.5M6 9H8.5M15.5 9H18M6 12.5H8.5" />
+  </>,
+)
+export const ListIcon = icon(
+  <>
+    <path d="M9 5.5H20.5M9 12H20.5M9 18.5H17" />
+    <path d="M4 5.5H4.2M4 12H4.2M4 18.5H4.2" strokeWidth="3" />
+  </>,
+)
+const ribbon =
+  'M5.5 6Q5.5 3 8.5 3H15.5Q18.5 3 18.5 6V20.25Q18.5 21.45 17.4 20.8L12 17.25L6.6 20.8Q5.5 21.45 5.5 20.25Z'
+const RibbonOutline = icon(<Tint d={ribbon} />)
+const RibbonFilled = icon(<path d={ribbon} fill="currentColor" />)
 export function BookmarkIcon({
   filled,
   ...props
 }: IconProps & { filled?: boolean | undefined }) {
-  return (
-    <Svg {...props}>
-      <path
-        d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"
-        fill={filled ? 'currentColor' : 'none'}
-      />
-    </Svg>
-  )
+  return filled ? <RibbonFilled {...props} /> : <RibbonOutline {...props} />
 }
+export const TypeIcon = icon(
+  <path d="M2.5 17.75L7.12 5.75Q7.55 4.7 8 5.75L12.5 17.75M4.25 13.5H10.8M20.75 10.4V17.75M20.75 14.05A3.32 3.88 0 1 1 14.12 14.05A3.32 3.88 0 1 1 20.75 14.05" />,
+)
+export const AnnotationsIcon = icon(
+  <>
+    <Tint d="M7.7 11L15.6 3.1Q16.8 1.9 18 3.1L21 6.1Q22.2 7.3 21 8.5L13.1 16.4Z" />
+    <path d="M8 11.5L4.7 14.8L4 18H9.5L12.6 15.9M3 21H17.5" />
+  </>,
+)
+export const NoteIcon = icon(
+  <>
+    <Tint d="M4 15L15.3 3.7Q17.55 1.45 19.8 3.7Q22.05 5.95 19.8 8.2L8.5 19.5L3 21Z" />
+    <path d="M13.5 5.5L18 10M14 21H21" />
+  </>,
+)
+export const CopyIcon = icon(
+  <>
+    <Tint d="M11 8H18Q21 8 21 11V18Q21 21 18 21H11Q8 21 8 18V11Q8 8 11 8Z" />
+    <path d="M15.5 5Q15 3 12.8 3H6Q3 3 3 6V12.8Q3 15 5 15.5" />
+  </>,
+)
+export const ControlsIcon = icon(
+  <>
+    <rect x="2.5" y="4" width="19" height="16" rx="3.2" />
+    <path d="M2.5 10H21.5M9 16L12 13.5L15 16" />
+  </>,
+)
+export const HideControlsIcon = icon(
+  <>
+    <rect x="2.5" y="4" width="19" height="16" rx="3.2" />
+    <path d="M2.5 10H21.5M9 13.5L12 16L15 13.5" />
+  </>,
+)
+export const CloseIcon = icon(
+  <path d="M5.75 5.75L18.25 18.25M18.25 5.75L5.75 18.25" />,
+)
 
-export function PlayIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <polygon points="6 4 20 12 6 20 6 4" />
-    </Svg>
-  )
-}
+// Audio
+export const HeadphonesIcon = icon(
+  <>
+    <path d="M3 16V11.75A9 9 0 0 1 21 11.75V16" />
+    <Tint d="M3 15Q3 12 6 12H7Q8.5 12 8.5 13.5V19Q8.5 20.5 7 20.5H6Q3 20.5 3 17.5ZM21 15Q21 12 18 12H17Q15.5 12 15.5 13.5V19Q15.5 20.5 17 20.5H18Q21 20.5 21 17.5Z" />
+  </>,
+)
+export const VoiceIcon = icon(
+  <path
+    strokeWidth="2.25"
+    d="M3.25 10V14M7.6 6.5V17.5M12 3V21M16.4 8V16M20.75 10V14"
+  />,
+)
+export const QueueIcon = icon(
+  <>
+    <path d="M3 5.25H21M3 12H12M3 18.75H10.5" />
+    <Solid d="M15 11.6Q15 10.15 16.35 10.95L21.8 14.4Q23 15.25 21.8 16.1L16.35 19.55Q15 20.35 15 18.9Z" />
+  </>,
+)
+export const SleepIcon = icon(
+  <>
+    <Tint d="M20.6 14.2A8.9 8.9 0 1 1 9.8 3.4A8 8 0 0 0 20.6 14.2Z" />
+    <Solid d="M17.3 2Q18.1 5.7 21.8 6.5Q18.1 7.3 17.3 11Q16.5 7.3 12.8 6.5Q16.5 5.7 17.3 2Z" />
+  </>,
+)
+export const SlidersIcon = icon(
+  <>
+    <path d="M3 7H6M11.5 7H21M3 17H12.5M18 17H21" />
+    <g fill="currentColor" fillOpacity=".16">
+      <circle cx="8.75" cy="7" r="2.75" />
+      <circle cx="15.25" cy="17" r="2.75" />
+    </g>
+  </>,
+)
+export const PlayIcon = icon(
+  <Solid d="M5.8 5.15Q5.8 2.46 8.23 3.85L20.1 10.69Q22.35 12 20.1 13.31L8.23 20.15Q5.8 21.54 5.8 18.85Z" />,
+)
+export const PauseIcon = icon(
+  <Solid d="M5.25 5.7Q5.25 4 6.95 4H8.15Q9.85 4 9.85 5.7V18.3Q9.85 20 8.15 20H6.95Q5.25 20 5.25 18.3ZM14.15 5.7Q14.15 4 15.85 4H17.05Q18.75 4 18.75 5.7V18.3Q18.75 20 17.05 20H15.85Q14.15 20 14.15 18.3Z" />,
+)
+export const StopIcon = icon(
+  <Solid d="M4.75 8.25Q4.75 4.75 8.25 4.75H15.75Q19.25 4.75 19.25 8.25V15.75Q19.25 19.25 15.75 19.25H8.25Q4.75 19.25 4.75 15.75Z" />,
+)
+export const SkipBackIcon = icon(
+  <>
+    <path d="M5 5V19" strokeWidth="2.7" />
+    <Solid d="M19.8 5.25Q19.8 3 17.8 4.4L8.5 11Q7.1 12 8.5 13L17.8 19.6Q19.8 21 19.8 18.75Z" />
+  </>,
+)
+export const SkipForwardIcon = icon(
+  <>
+    <path d="M19 5V19" strokeWidth="2.7" />
+    <Solid d="M4.2 5.25Q4.2 3 6.2 4.4L15.5 11Q16.9 12 15.5 13L6.2 19.6Q4.2 21 4.2 18.75Z" />
+  </>,
+)
+const speaker = (
+  <Tint d="M3 10Q3 8.75 4.3 8.75H6.8L11.1 5.15Q12.2 4.25 12.2 5.75V18.25Q12.2 19.75 11.1 18.85L6.8 15.25H4.3Q3 15.25 3 14Z" />
+)
+export const VolumeIcon = icon(
+  <>
+    {speaker}
+    <path d="M15.75 8.75Q18.5 12 15.75 15.25M18.9 5.9Q24 12 18.9 18.1" />
+  </>,
+)
+export const VolumeMuteIcon = icon(
+  <>
+    {speaker}
+    <path d="M16.25 9.5L21.25 14.5M21.25 9.5L16.25 14.5" />
+  </>,
+)
 
-export function PauseIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <rect x="6" y="4" width="4" height="16" rx="1" />
-      <rect x="14" y="4" width="4" height="16" rx="1" />
-    </Svg>
-  )
-}
-
-export function StopIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <rect x="5" y="5" width="14" height="14" rx="2" />
-    </Svg>
-  )
-}
-
-export function SkipBackIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <polygon points="19 20 9 12 19 4 19 20" />
-      <line x1="5" x2="5" y1="19" y2="5" />
-    </Svg>
-  )
-}
-
-export function SkipForwardIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <polygon points="5 4 15 12 5 20 5 4" />
-      <line x1="19" x2="19" y1="5" y2="19" />
-    </Svg>
-  )
-}
-
-export function CopyIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
-      <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
-    </Svg>
-  )
-}
-
-export function NoteIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="M12 20h9" />
-      <path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.62-.62l.838-2.872a2 2 0 0 1 .506-.854z" />
-    </Svg>
-  )
-}
-
-export function ControlsIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <rect width="18" height="18" x="3" y="3" rx="2" />
-      <path d="M3 9h18" />
-      <path d="M9 15h6" />
-    </Svg>
-  )
-}
-
-export function Book3dIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="M12 6.5V20" />
-      <path d="M2 18.5V5.5l10 1 10-1v13l-10 1.5-10-1.5Z" />
-      <path d="M5 9.5l4 .4" />
-      <path d="M19 9.5l-4 .4" />
-    </Svg>
-  )
-}
-
-export function BookClosedIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
-    </Svg>
-  )
-}
-
-export function SpreadIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <rect x="3" y="4" width="18" height="16" rx="2" />
-      <path d="M12 4v16" />
-    </Svg>
-  )
-}
-
-export function VolumeIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-      <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-      <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
-    </Svg>
-  )
-}
-
-export function VolumeMuteIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-      <line x1="22" x2="16" y1="9" y2="15" />
-      <line x1="16" x2="22" y1="9" y2="15" />
-    </Svg>
-  )
-}
+// Navigation and transfer
+export const ChevronLeftIcon = icon(
+  <path strokeWidth="2.1" d="M14.8 5.9L8.7 12L14.8 18.1" />,
+)
+export const ChevronRightIcon = icon(
+  <path strokeWidth="2.1" d="M9.2 5.9L15.3 12L9.2 18.1" />,
+)
+export const ChevronDownIcon = icon(
+  <path strokeWidth="2.1" d="M5.9 9.2L12 15.3L18.1 9.2" />,
+)
+export const ArrowLeftIcon = icon(
+  <path d="M20 12H4M10.75 5.25L4 12L10.75 18.75" />,
+)
+const tray = (
+  <path d="M3.5 15V17.5Q3.5 20.5 6.5 20.5H17.5Q20.5 20.5 20.5 17.5V15" />
+)
+export const UploadIcon = icon(
+  <>
+    {tray}
+    <path d="M12 14.5V3M7.4 7.6L12 3L16.6 7.6" />
+  </>,
+)
+export const CloudDownloadIcon = icon(
+  <>
+    <Tint d="M6.6 17a4.5 4.5 0 0 1-.9-8.9 6.4 6.4 0 0 1 12.4 1A4 4 0 0 1 18 17Z" />
+    <path d="M6.6 17a4.5 4.5 0 0 1-.9-8.9 6.4 6.4 0 0 1 12.4 1A4 4 0 0 1 18 17M12 11v10m-3.5-3.5L12 21l3.5-3.5" />
+  </>,
+)
+export const DownloadIcon = icon(
+  <>
+    {tray}
+    <path d="M12 3V14.5M7.4 9.9L12 14.5L16.6 9.9" />
+  </>,
+)

@@ -1,5 +1,15 @@
 # Nghiệm thu Folio
 
+## 0.16.4 — giọng đọc và hiệu ứng đa nền tảng
+
+- [x] Android 14, máy ảo `x86_64`. Nhập _Lều chõng_, mở sách từ kệ, chuyển từ văn bản sang sách 3D, vuốt lật trang và quay lại kệ. Mở lại để xác nhận ứng dụng nhớ chế độ 3D.
+- [x] Trên cùng máy ảo, kiểm tra Bảo Trang có sẵn, nghe mẫu Mai Anh trước khi tải và tải Mai Chi. Dùng Mai Chi đọc từ bìa trong sang mục lục, kiểm tra tô từ và dừng đọc trên WebView thiếu `AbortSignal.any`.
+- [x] APK ARM64. Xác minh chữ ký thử nghiệm, kiến trúc, 44 đường dẫn WAV trong thư viện ứng dụng và SHA-256 của các tệp giọng mặc định theo danh mục.
+- [x] Giao diện Chromium trên Windows. Thử mở và lật sách ở 390 × 844, 1000 × 765 và 1280 × 850. Kiểm tra thêm chế độ văn bản ở màn hình hẹp.
+- [x] Trên Windows, chuẩn bị dữ liệu iOS và thử tổng hợp tiếng Việt bằng mã dùng chung của di động. Kiểm tra kiểu dữ liệu và Clippy cho các nhánh giọng đọc iOS và Linux bằng cấu hình mô phỏng.
+- [ ] Android ARM64 thật. So sánh tiếng với từng từ được tô khi thay đổi tốc độ đọc và khi đọc hội thoại. Kiểm tra trên cả máy cấu hình thấp và máy tính bảng.
+- [ ] iPhone và NixOS. Build gói gốc, thử Bảo Trang khi tắt mạng, nghe mẫu, tải và đổi giọng, kiểm tra tô từ và tính liên tục khi chuyển chương. Thử bật và tắt hiệu ứng, xoay màn hình hoặc đổi kích thước cửa sổ trong lúc lật trang.
+
 ## M0 — nền móng
 
 | Kiểm tra                                    | Kết quả                                                                                                   |

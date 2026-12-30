@@ -1,121 +1,21 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { voiceEngine, voiceRows } from './voiceSamples'
 import { useTranslation } from 'react-i18next'
 import {
-  PauseIcon,
+  DownloadIcon,
+  CheckIcon,
   PlayIcon,
-  SkipBackIcon,
-  SkipForwardIcon,
-  SlidersIcon,
+  SearchIcon,
+  UploadIcon,
   StopIcon,
 } from '../components/Icons'
-import { errorKey, speechApi, type VoicePack } from '../ipc'
+import { errorKey, speechApi } from '../ipc'
 import type { SpeechVoice, VoiceLibrary } from '../ipc.generated'
-import { isAndroid } from '../useAndroidBack'
-import type { NarrationOptions, NarrationState, Narrator } from './narration'
-
-export function NarrationPlayer({
-  state,
-  narrator,
-  openSettings,
-}: {
-  state: NarrationState
-  narrator: Narrator | null
-  openSettings: () => void
-}) {
-  const { t } = useTranslation()
-  const { sentence, voice, status } = state
-  const playPauseLabel = t(
-    status === 'paused' ? 'speech.resume' : 'speech.pause',
-  )
-  return (
-    <section className="reader-narration" aria-label={t('speech.player')}>
-      <div className="narration-details">
-        <div className="narration-header">
-          <strong>{sentence?.chapter || t('speech.readAloud')}</strong>
-          {voice && (
-            <span className="narration-voice" title={voice.language}>
-              {voice.name}
-            </span>
-          )}
-        </div>
-        {status === 'loading' && (
-          <span className="narration-status" role="status">
-            {t('speech.loading')}
-          </span>
-        )}
-        {sentence && (
-          <span className="narration-sentence">{sentence.text}</span>
-        )}
-      </div>
-      <div className="narration-buttons">
-        <button
-          className="icon-button"
-          type="button"
-          disabled={!sentence}
-          aria-label={t('speech.previousSentence')}
-          title={t('speech.previousSentence')}
-          onClick={() => void narrator?.step('sentence', -1)}
-        >
-          <SkipBackIcon size={16} />
-        </button>
-        <button
-          className="icon-button narration-play"
-          type="button"
-          disabled={status === 'loading'}
-          aria-label={playPauseLabel}
-          title={playPauseLabel}
-          onClick={() => void narrator?.playPause()}
-        >
-          {status === 'paused' ? (
-            <PlayIcon size={16} />
-          ) : (
-            <PauseIcon size={16} />
-          )}
-        </button>
-        <button
-          className="icon-button"
-          type="button"
-          disabled={!sentence}
-          aria-label={t('speech.nextSentence')}
-          title={t('speech.nextSentence')}
-          onClick={() => void narrator?.step('sentence', 1)}
-        >
-          <SkipForwardIcon size={16} />
-        </button>
-        <button
-          className="icon-button"
-          type="button"
-          aria-label={t('speech.options')}
-          title={t('speech.options')}
-          onClick={openSettings}
-        >
-          <SlidersIcon size={16} />
-        </button>
-        <button
-          className="icon-button"
-          type="button"
-          aria-label={t('speech.stop')}
-          title={t('speech.stop')}
-          onClick={() => narrator?.stop()}
-        >
-          <StopIcon size={16} />
-        </button>
-      </div>
-    </section>
-  )
-}
-
-function PackProgress({ percent, name }: { percent: number; name: string }) {
-  return (
-    <div className="voice-download-progress" role="status">
-      <progress aria-label={name} value={percent} max={100} />
-      <span>{percent}%</span>
-    </div>
-  )
-}
+import { readingRates, type NarrationOptions, type Narrator } from './narration'
 
 export function NarrationSettings({
   library,
+  loadingVoices,
   download,
   downloadBusy,
   downloadPercent,
@@ -127,8 +27,9 @@ export function NarrationSettings({
   active,
 }: {
   library: VoiceLibrary
-  download: (pack: VoicePack) => void
-  downloadBusy: VoicePack | null
+  loadingVoices: boolean
+  download: (voiceId: string) => void
+  downloadBusy: string | null
   downloadPercent: number
   downloadError: string | null
   onVoiceImported: (voice: SpeechVoice) => void
@@ -138,12 +39,21 @@ export function NarrationSettings({
   active: boolean
 }) {
   const { t } = useTranslation()
-  const { voices, zeroTtsDownloadable, vieNeuDownloadable } = library
-  const zeroInstalled = voices.some((voice) =>
-    voice.id.startsWith('zerotts:int8:'),
-  )
-  const chosen =
-    voices.find((voice) => voice.id === options.voiceId) ?? voices[0]
+  const { voices, downloads } = library
+  const zeroInstalled = voices.some(({ id }) => id.startsWith('zerotts:int8:'))
+  const chosen = voices.find((voice) => voice.id === options.voiceId)
+  const [query, setQuery] = useState('')
+  const [playingId, setPlayingId] = useState<string | null>(null)
+  const [sampleError, setSampleError] = useState(false)
+  const list = useRef<HTMLUListElement>(null)
+  const rows = voiceRows(library, options.voiceId, query)
+  const downloading = downloads.find(
+    ({ voice }) => voice.id === downloadBusy,
+  )?.voice
+  useEffect(() => () => narrator?.stopPreview(), [narrator])
+  useEffect(() => {
+    if (list.current) list.current.scrollTop = 0
+  }, [query, options.voiceId])
   const [importState, setImportState] = useState<
     | { status: 'busy' }
     | { status: 'imported'; name: string }
@@ -164,141 +74,152 @@ export function NarrationSettings({
 
   return (
     <div className="reader-options">
-      {isAndroid && !chosen && (
-        <p role="status">{t('speech.androidVoiceHint')}</p>
-      )}
-      {chosen && (
-        <div className="option-group">
-          <label className="option-group">
-            <span className="option-label">{t('speech.voice')}</span>
-            <select
-              aria-label={t('speech.voice')}
-              value={chosen.id}
-              onChange={(event) =>
-                change({ ...options, voiceId: event.target.value })
-              }
-            >
-              {voices.map((voice) => (
-                <option key={voice.id} value={voice.id}>
-                  {voice.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <div className="narration-actions-row">
+      <section
+        className="option-group voice-picker"
+        aria-label={t('speech.voice')}
+      >
+        <div className="voice-picker-title">
+          <span className="option-label">{t('speech.voice')}</span>
+          {zeroInstalled && (
             <button
-              className="button"
               type="button"
-              onClick={() =>
-                void narrator?.preview(
-                  'Xin chào. Mời bạn nghe thử giọng đọc tiếng Việt.',
-                )
-              }
+              className="voice-import"
+              disabled={importState?.status === 'busy' || !!downloadBusy}
+              onClick={() => void importVoice()}
             >
-              {t('speech.preview')}
+              <UploadIcon size={14} />
+              {t(
+                importState?.status === 'busy'
+                  ? 'speech.importingVoice'
+                  : 'speech.importVoice',
+              )}
             </button>
-            {zeroInstalled && !isAndroid && (
-              <button
-                className="button"
-                type="button"
-                disabled={importState?.status === 'busy'}
-                onClick={() => void importVoice()}
-              >
-                {t(
-                  importState?.status === 'busy'
-                    ? 'speech.importingVoice'
-                    : 'speech.importVoice',
-                )}
-              </button>
-            )}
-          </div>
-          {isAndroid && !chosen.id.startsWith('android:') && (
-            <p>{t('speech.androidOfflineHint')}</p>
-          )}
-          {importState?.status === 'imported' && (
-            <p role="status">
-              {t('speech.voiceImported', { name: importState.name })}
-            </p>
-          )}
-          {importState?.status === 'error' && (
-            <p role="alert">{t(importState.key)}</p>
           )}
         </div>
-      )}
-      {(zeroTtsDownloadable || (!isAndroid && zeroInstalled)) && (
-        <section
-          className="reader-voice-pack"
-          aria-busy={downloadBusy === 'zeroTts'}
-        >
-          <p>
+        <label className="voice-search">
+          <SearchIcon size={16} />
+          <input
+            type="search"
+            aria-label={t('speech.searchVoices')}
+            placeholder={t('speech.searchVoices')}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </label>
+        <ul className="voice-list" ref={list}>
+          {rows.map(({ voice, bytes }) => {
+            const { id, name } = voice
+            const engine = voiceEngine(id)
+            const selected = id === options.voiceId && bytes === undefined
+            const playing = playingId === id
+            const busy = downloadBusy === id
+            const action = selected
+              ? 'speech.selected'
+              : busy
+                ? 'speech.downloading'
+                : bytes === undefined
+                  ? 'speech.choose'
+                  : !bytes
+                    ? 'speech.addVoice'
+                    : 'speech.download'
+            const sample = t(
+              playing ? 'speech.stopSample' : 'speech.playSample',
+              { name },
+            )
+            return (
+              <li key={id} data-selected={selected} data-playing={playing}>
+                <button
+                  className="voice-play"
+                  type="button"
+                  title={sample}
+                  aria-label={sample}
+                  aria-pressed={playing}
+                  disabled={!narrator}
+                  onClick={() => {
+                    narrator?.stopPreview()
+                    setSampleError(false)
+                    if (playing || !narrator) return
+                    setPlayingId(id)
+                    void narrator
+                      .previewVoice(id, () =>
+                        setPlayingId((current) =>
+                          current === id ? null : current,
+                        ),
+                      )
+                      .catch(() => {
+                        setPlayingId(null)
+                        setSampleError(true)
+                      })
+                  }}
+                >
+                  {playing ? <StopIcon size={15} /> : <PlayIcon size={15} />}
+                </button>
+                <span className="voice-name">
+                  {name.replace(' · Vina Micro', '')}
+                  {engine && <small>{engine}</small>}
+                  {bytes !== undefined && bytes > 0 && (
+                    <small>
+                      {bytes < 1000000
+                        ? Math.ceil(bytes / 1000) + ' KB'
+                        : t('speech.sharedSize', {
+                            size: Math.ceil(bytes / 1000000),
+                          })}
+                    </small>
+                  )}
+                </span>
+                <button
+                  type="button"
+                  className="voice-use"
+                  disabled={
+                    selected || !!downloadBusy || importState?.status === 'busy'
+                  }
+                  aria-label={t(action) + ' ' + name}
+                  onClick={() => {
+                    narrator?.stopPreview()
+                    if (bytes !== undefined) download(id)
+                    else change({ ...options, voiceId: id })
+                  }}
+                >
+                  {selected && <CheckIcon size={14} />}
+                  {action === 'speech.download' && <DownloadIcon size={14} />}
+                  {t(action)}
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+        {!rows.length && (
+          <p role="status">
             {t(
-              zeroInstalled
-                ? 'speech.zeroTtsInstalled'
-                : isAndroid
-                  ? 'speech.androidZeroDetails'
-                  : 'speech.zeroTtsDetails',
+              loadingVoices
+                ? 'speech.loadingVoices'
+                : query
+                  ? 'speech.noMatches'
+                  : 'speech.noVoices',
             )}
           </p>
-          {zeroTtsDownloadable && (
-            <button
-              className="button"
-              type="button"
-              disabled={downloadBusy !== null}
-              onClick={() => download('zeroTts')}
-            >
-              {t(
-                downloadBusy === 'zeroTts'
-                  ? 'speech.downloadingZeroTts'
-                  : 'speech.downloadZeroTts',
-              )}
-            </button>
-          )}
-          {isAndroid && downloadBusy === 'zeroTts' && (
-            <PackProgress percent={downloadPercent} name="ZeroTTS INT8" />
-          )}
-        </section>
-      )}
-      {vieNeuDownloadable.map((model) => {
-        const name =
-          model === 'turbo' ? 'VieNeu-TTS v3 Turbo' : 'VieNeu-TTS v3 Nano'
-        return (
-          <section
-            key={model}
-            className="reader-voice-pack"
-            aria-busy={downloadBusy === model}
-          >
-            <p>
-              {isAndroid
-                ? t(
-                    model === 'turbo'
-                      ? 'speech.androidTurboDetails'
-                      : 'speech.androidNanoDetails',
-                  )
-                : t(
-                    model === 'turbo'
-                      ? 'speech.turboDetails'
-                      : 'speech.nanoDetails',
-                  )}
-            </p>
-            <button
-              className="button"
-              type="button"
-              disabled={downloadBusy !== null}
-              onClick={() => download(model)}
-            >
-              {t(
-                downloadBusy === model
-                  ? 'speech.downloadingPack'
-                  : 'speech.downloadPack',
-                { name },
-              )}
-            </button>
-            {isAndroid && downloadBusy === model && (
-              <PackProgress percent={downloadPercent} name={name} />
-            )}
-          </section>
-        )
-      })}
+        )}
+        {downloading && (
+          <div className="voice-download-progress" role="status">
+            <span>{downloading.name}</span>
+            <progress
+              aria-label={downloading.name}
+              value={downloadPercent || undefined}
+              max={100}
+            />
+            {downloadPercent > 0 && <span>{downloadPercent}%</span>}
+          </div>
+        )}
+        {sampleError && <p role="alert">{t('speech.sampleError')}</p>}
+        {importState?.status === 'imported' && (
+          <p role="status">
+            {t('speech.voiceImported', { name: importState.name })}
+          </p>
+        )}
+        {importState?.status === 'error' && (
+          <p role="alert">{t(importState.key)}</p>
+        )}
+      </section>
       {downloadError && <p role="alert">{t(downloadError)}</p>}
       <label className="option-group">
         <span className="option-label">{t('speech.rate')}</span>
@@ -309,7 +230,7 @@ export function NarrationSettings({
             change({ ...options, rate: Number(event.target.value) })
           }
         >
-          {[0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3].map((rate) => (
+          {readingRates.map((rate) => (
             <option key={rate} value={rate}>
               {rate}×
             </option>
@@ -343,6 +264,19 @@ export function NarrationSettings({
         </select>
       </label>
       <div className="option-group">
+        {!chosen?.id.startsWith('android:') && (
+          <label className="reader-toggle">
+            <span>{t('speech.expressiveDialogue')}</span>
+            <input
+              type="checkbox"
+              checked={options.expressiveDialogue}
+              onChange={(event) =>
+                change({ ...options, expressiveDialogue: event.target.checked })
+              }
+            />
+            <span className="toggle-track" aria-hidden="true" />
+          </label>
+        )}
         <label className="reader-toggle">
           <span>{t('speech.follow')}</span>
           <input

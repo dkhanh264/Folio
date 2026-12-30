@@ -82,11 +82,13 @@ function useMutation(onChange: () => void, onClose: () => void) {
 export function BookEditor({
   book,
   collections,
+  onDeleted,
   onClose,
   onChange,
 }: {
   book: Book
   collections: Collection[]
+  onDeleted: () => void
   onClose: () => void
   onChange: () => void
 }) {
@@ -212,7 +214,12 @@ export function BookEditor({
               type="button"
               className="button danger"
               disabled={busy}
-              onClick={() => void run(() => libraryApi.deleteBook(book.id))}
+              onClick={() =>
+                void run(async () => {
+                  await libraryApi.deleteBook(book.id)
+                  onDeleted()
+                })
+              }
             >
               <TrashIcon size={15} />
               {t('deleteBook')}
